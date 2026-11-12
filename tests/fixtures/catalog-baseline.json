@@ -576,8 +576,8 @@
         },
         {
           "size": "7",
-          "stock": 1,
-          "inStock": true,
+          "stock": 0,
+          "inStock": false,
           "order": 2
         },
         {
@@ -1181,14 +1181,14 @@
         },
         {
           "size": "9",
-          "stock": 1,
-          "inStock": true,
+          "stock": 0,
+          "inStock": false,
           "order": 2
         },
         {
           "size": "9.5",
-          "stock": 1,
-          "inStock": true,
+          "stock": 0,
+          "inStock": false,
           "order": 3
         },
         {
@@ -1708,8 +1708,8 @@
         },
         {
           "size": "8.5",
-          "stock": 1,
-          "inStock": true,
+          "stock": 0,
+          "inStock": false,
           "order": 5
         },
         {
@@ -6733,26 +6733,13 @@
       "specifications": null,
       "variants": [
         {
-          "id": "NAVY",
-          "code": "pendiente",
-          "colorName": "NAVY",
-          "colorHex": "#000080",
-          "price": null,
-          "thumbnail": null,
-          "order": 0,
-          "images": [
-            "assets/products/accesorios/PRO PLAYER CAP - 287115 NV_1776966371.jpg"
-          ],
-          "sizes": []
-        },
-        {
           "id": "BEIGE",
           "code": "pendiente",
           "colorName": "BEIGE",
           "colorHex": "#EBD4B7",
           "price": null,
           "thumbnail": null,
-          "order": 1,
+          "order": 0,
           "images": [
             "assets/products/accesorios/PRO PLAYER CAP - 287115 WG_1776966376.jpg"
           ],
@@ -8626,7 +8613,7 @@
       "code": "PENDIENTE",
       "price": 279917,
       "packDe": 1,
-      "enabled": true,
+      "enabled": false,
       "stockMode": "none",
       "order": 150,
       "images": [
@@ -8820,7 +8807,7 @@
       "code": "PENDIENTE",
       "price": 271985,
       "packDe": 1,
-      "enabled": true,
+      "enabled": false,
       "stockMode": "none",
       "order": 160,
       "images": [
@@ -8858,7 +8845,7 @@
       "code": "PENDIENTE",
       "price": 174000,
       "packDe": 1,
-      "enabled": true,
+      "enabled": false,
       "stockMode": "none",
       "order": 162,
       "images": [
