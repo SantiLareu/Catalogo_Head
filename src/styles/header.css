@@ -8,6 +8,7 @@
   justify-content:space-between;
   align-items:center;
   padding:0 20px;
+  border-bottom:2px solid var(--a);
   background:#000000;
   color:#fff;
 }
@@ -38,16 +39,18 @@
 }
 
 .brand-text strong{
-  font-size:13px;
+  font-size:15px;
   font-weight:1000;
-  letter-spacing:.14em;
+  letter-spacing:.1em;
   white-space:nowrap;
 }
 
 .brand-text small{
   margin-top:4px;
   font-size:10px;
-  color:#aaa;
+  font-weight:600;
+  letter-spacing:.04em;
+  color:var(--l);
   white-space:nowrap;
 }
 
@@ -175,6 +178,7 @@
   border:0;
   background:#0009;
   cursor:default;
+  transition:opacity var(--motion-duration-normal) var(--motion-ease-standard);
 }
 
 .category-menu-panel{
@@ -187,7 +191,29 @@
   overflow-x:hidden;
   background:#fff;
   box-shadow:-18px 0 50px #0003;
-  animation:category-menu-in .2s ease-out;
+  transition:transform var(--motion-duration-normal) var(--motion-ease-enter);
+}
+
+/* Entrada (S6): el panel llega desde el borde derecho (los 56 px esconden su
+   sombra) mientras el fondo se oscurece. Sin @starting-style, aparece quieto. */
+@starting-style{
+  .category-menu-overlay{opacity:0}
+  .category-menu-panel{transform:translateX(calc(100% + 56px))}
+}
+
+/* Salida (S6): el mismo recorrido, más breve. El menú ya es inert y deja pasar
+   el puntero; se desmonta al terminar (CategoryMenu.jsx). Reabrir durante la
+   salida invierte la transición desde donde esté. */
+.category-menu--closing{pointer-events:none}
+.category-menu--closing .category-menu-overlay{
+  opacity:0;
+  transition-duration:var(--motion-duration-fast);
+  transition-timing-function:var(--motion-ease-exit);
+}
+.category-menu--closing .category-menu-panel{
+  transform:translateX(calc(100% + 56px));
+  transition-duration:var(--motion-duration-fast);
+  transition-timing-function:var(--motion-ease-exit);
 }
 
 .category-menu-heading{
@@ -228,11 +254,6 @@
 .category-menu-contact:hover{background:#f2f2f2}
 .category-menu-contact:focus-visible{outline:3px solid #777;outline-offset:3px}
 
-@keyframes category-menu-in{
-  from{transform:translateX(18px);opacity:.85}
-  to{transform:translateX(0);opacity:1}
-}
-
 @media(max-width:900px){
   .top{height:auto;min-height:64px;padding:8px 14px;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
   .top > *{min-width:0}
@@ -242,6 +263,9 @@
   .brand-text strong,
   .brand-text small{overflow:hidden;text-overflow:ellipsis}
   .actions{min-width:0}
+  /* Tablet: marca y acciones en la primera fila; el buscador, entero debajo. */
+  .actions{grid-column:2;grid-row:1}
+  .top > .product-search{grid-column:1 / -1;grid-row:2;max-width:none}
 }
 
 @media(max-width:760px){
@@ -252,7 +276,7 @@
   .brand{gap:12px}
   .brand-logo{height:54px}
   .brand-text strong{font-size:11px;letter-spacing:.1em}
-  .brand-text small{font-size:9px}
+  .brand-text small{font-size:9px;font-weight:400;letter-spacing:0}
   .menu-toggle{width:48px;height:48px;flex-basis:48px}
   .category-menu-heading{min-height:64px;padding:0 16px}
   .category-index-section--menu{padding:12px 16px 28px}
@@ -268,8 +292,25 @@
   .cart{min-width:0;max-width:100%;padding:10px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 }
 
+/* 360 px: la marca entra completa sin achicar los botones de 44 px. */
+@media(max-width:374px){
+  .top{gap:6px}
+  .brand{gap:6px}
+  .brand-logo{height:40px}
+  .brand-text strong{letter-spacing:.06em}
+  .actions{gap:4px}
+  .cart{padding:10px 8px}
+}
+
+/* Menos de 360 px: queda el logo, sin el texto cortado a «R…». El enlace
+   conserva su nombre accesible (aria-label) y el alt del logo. */
+@media(max-width:359px){
+  .brand-text{display:none}
+}
+
 @media(prefers-reduced-motion:reduce){
-  .category-menu-panel{animation:none}
+  .category-menu-overlay,
+  .category-menu-panel{transition:none}
 }
 
 

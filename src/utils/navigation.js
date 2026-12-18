@@ -61,7 +61,10 @@ export function resolveCatalogHash(hash, validTargetIds) {
   return targetId && validTargetIds.has(targetId) ? `#${targetId}` : '#inicio';
 }
 
-export function scrollToHashTarget(hash, updateHash = true, behavior = 'smooth') {
+// Navegación interna instantánea (S10–S12): salta al destino sin animar el
+// recorrido, registra el hash una sola vez y prioriza sus imágenes. Todo acceso
+// interno nuevo debe usar `scrollToHashTarget('#destino')` en su handler.
+export function scrollToHashTarget(hash, updateHash = true, behavior = 'instant') {
   const targetId = normalizeHash(hash);
   const target = targetId ? document.getElementById(targetId) : null;
 

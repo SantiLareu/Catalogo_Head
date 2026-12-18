@@ -12,6 +12,15 @@ const heroPath = path.join(repoRoot, 'src/components/layout/Hero.jsx');
 const navigationPath = path.join(repoRoot, 'src/utils/navigation.js');
 const thumbRailPath = path.join(repoRoot, 'src/components/product/ThumbnailRail.jsx');
 const responsiveCssPath = path.join(repoRoot, 'src/styles/responsive.css');
+const resetCssPath = path.join(repoRoot, 'src/styles/reset.css');
+const navigationCallerPaths = [
+  'src/App.jsx',
+  'src/components/categories/CategoryLink.jsx',
+  'src/components/categories/CategoryMenu.jsx',
+  'src/components/layout/Header.jsx',
+  'src/components/layout/Hero.jsx',
+  'src/components/search/ProductSearch.jsx'
+].map((relativePath) => path.join(repoRoot, relativePath));
 const generatedCatalogPath = path.join(repoRoot, 'generated/catalog.json');
 const baselineCatalogPath = path.join(repoRoot, 'tests/fixtures/catalog-baseline.json');
 
@@ -57,7 +66,7 @@ test('#inicio apunta al Hero correcto', async () => {
   const heroSource = await readFile(heroPath, 'utf8');
   assert.match(
     heroSource,
-    /<section className="hero" id="inicio">/,
+    /<section className="hero" id="inicio"[\s>]/,
     'Hero.jsx debe exportar un <section className="hero" id="inicio">'
   );
 
@@ -238,8 +247,8 @@ test('Navegación interna a #inicio desde otra sección vuelve correctamente al 
   );
   assert.match(
     appSource,
-    /handleHashNavigation[^}]*navigateToCurrentHash\(\s*['"]smooth['"]\s*\)/s,
-    'App.jsx debe hacer que handleHashNavigation invoque navigateToCurrentHash(\'smooth\')'
+    /handleHashNavigation[^}]*navigateToCurrentHash\(\s*['"]instant['"]\s*\)/s,
+    'App.jsx debe hacer que handleHashNavigation invoque navigateToCurrentHash(\'instant\')'
   );
 
   const heroSource = await readFile(heroPath, 'utf8');
@@ -257,6 +266,39 @@ test('Navegación interna a #inicio desde otra sección vuelve correctamente al 
   );
 });
 
+test('Los anclajes internos nativos (#contacto) saltan sin scroll suave global', async () => {
+  const resetCss = await readFile(resetCssPath, 'utf8');
+  const [globalRules] = resetCss.split('@media');
+
+  assert.match(
+    globalRules,
+    /html\s*\{\s*scroll-behavior\s*:\s*auto\s*;?\s*\}/,
+    'reset.css debe declarar html{scroll-behavior:auto} fuera de prefers-reduced-motion'
+  );
+  assert.doesNotMatch(
+    resetCss,
+    /scroll-behavior\s*:\s*smooth/,
+    'reset.css no debe reactivar scroll-behavior:smooth para los anclajes internos'
+  );
+});
+
+test('Ningún acceso interno pide desplazamiento suave', async () => {
+  const navigationSource = await readFile(navigationPath, 'utf8');
+  assert.match(
+    navigationSource,
+    /export function scrollToHashTarget\(hash, updateHash = true, behavior = 'instant'\)/,
+    'scrollToHashTarget debe usar \'instant\' por defecto'
+  );
+
+  for (const callerPath of navigationCallerPaths) {
+    const source = await readFile(callerPath, 'utf8');
+    assert.doesNotMatch(
+      source,
+      /['"]smooth['"]/,
+      `${path.relative(repoRoot, callerPath)} no debe pedir behavior 'smooth'`
+    );
+  }
+});
 
 test('ThumbnailRail no desplaza la ventana vertical al montar o cambiar imagen', async () => {
   const source = await readFile(thumbRailPath, 'utf8');

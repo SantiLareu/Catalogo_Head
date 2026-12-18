@@ -1,4 +1,4 @@
-import CategoryLink from './CategoryLink.jsx';
+import CategoryLink, { CategoryIndexThumb } from './CategoryLink.jsx';
 
 function CategoryGroup({ category, idPrefix, isOpen, onNavigate, onToggle, showParentLink = false }) {
   const submenuId = `${idPrefix}-category-submenu-${category.id}`;
@@ -14,7 +14,8 @@ function CategoryGroup({ category, idPrefix, isOpen, onNavigate, onToggle, showP
         aria-controls={submenuId}
         onClick={() => onToggle(category.id)}
       >
-        <span>{category.label}</span>
+        <CategoryIndexThumb category={category} />
+        <span className="category-index-label">{category.label}</span>
         <span className="category-index-arrow" aria-hidden="true">
           ›
         </span>

@@ -66,6 +66,7 @@ function CategoryIndex({
       id={id}
       aria-label="Categorías"
     >
+      {variant === 'page' ? <h2 className="category-index-title">Categorías</h2> : null}
       <div className="category-index-list">
         {categories.map((category) => {
           const children = Array.isArray(category.children) ? category.children : [];

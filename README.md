@@ -473,6 +473,10 @@ npm run preview
 - Icono para dispositivos Apple: `public/apple-touch-icon.png`.
 - Portadas de categorías: archivos bajo `public/editorial/` y configuración en
   `src/config/categoryEditorialCovers.js`.
+- Miniaturas del índice de categorías: recortes de 112×80 de esas portadas en
+  `assets/editorial/head-2027/category-thumbnails/`, o el derivado de 200 px de
+  una foto de producto de la categoría, configurados en
+  `src/config/categoryIndexImages.js`.
 
 Al reemplazarlos, conservar las rutas o actualizar conjuntamente la referencia,
 las dimensiones/metadata aplicables y sus tests. Después ejecutar

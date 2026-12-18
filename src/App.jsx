@@ -33,7 +33,7 @@ function CatalogApplication() {
 
   useEffect(() => {
 
-    const navigateToCurrentHash = (behavior = 'smooth') => {
+    const navigateToCurrentHash = (behavior = 'instant') => {
       const resolvedHash = resolveCatalogHash(
         window.location.hash,
         validTargetIdsRef.current
@@ -46,7 +46,7 @@ function CatalogApplication() {
       });
     };
     const handleHashNavigation = () => {
-      navigateToCurrentHash('smooth');
+      navigateToCurrentHash('instant');
     };
 
     navigateToCurrentHash('instant');

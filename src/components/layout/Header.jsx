@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import CartDrawer from '../cart/CartDrawer.jsx';
 import CategoryMenu, { MenuIcon } from '../categories/CategoryMenu.jsx';
 import ExportCatalogModal from '../export/ExportCatalogModal.jsx';
@@ -18,7 +18,9 @@ function Header({ categories, products }) {
   const cartBadge = useCartBadgeAnimation();
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
+  // Menú de categorías: 'open', 'closing' (sale con su transición, ya sin
+  // bloqueo de scroll, foco ni puntero) o 'closed' (desmontado).
+  const [categoryMenu, setCategoryMenu] = useState('closed');
   const [exportOpen, setExportOpen] = useState(false);
   const [checkoutForm, setCheckoutForm] = useState(createEmptyCheckoutForm);
   const cartButtonRef = useRef(null);
@@ -59,6 +61,15 @@ function Header({ categories, products }) {
       observer.disconnect();
     };
   }, []);
+  // Estables: el menú los usa como dependencias de sus efectos.
+  const closeCategoryMenu = useCallback(
+    () => setCategoryMenu((state) => (state === 'open' ? 'closing' : state)),
+    []
+  );
+  const removeCategoryMenu = useCallback(
+    () => setCategoryMenu((state) => (state === 'closing' ? 'closed' : state)),
+    []
+  );
   const handleHomeClick = (event) => {
     event.preventDefault();
     scrollToHashTarget('#inicio');
@@ -86,7 +97,13 @@ function Header({ categories, products }) {
   return (
     <header className="top" ref={headerRef}>
       <a className="brand" href="#inicio" aria-label="Ir al inicio" onClick={handleHomeClick}>
-        <img src={logoUrl} alt={companyConfig.companyName} className="brand-logo" />
+        <img
+          src={logoUrl}
+          alt={companyConfig.companyName}
+          className="brand-logo"
+          width="1278"
+          height="1280"
+        />
         <span className="brand-text">
           <strong>{companyConfig.companyName.toUpperCase()}</strong>
           <small>{companyConfig.catalogName}</small>
@@ -117,9 +134,9 @@ function Header({ categories, products }) {
           className="menu-toggle"
           type="button"
           aria-label="Abrir menú de categorías"
-          aria-expanded={categoryMenuOpen}
+          aria-expanded={categoryMenu === 'open'}
           aria-controls="header-category-menu"
-          onClick={() => setCategoryMenuOpen((open) => !open)}
+          onClick={() => setCategoryMenu((state) => (state === 'open' ? 'closing' : 'open'))}
           ref={categoryMenuButtonRef}
         >
           <MenuIcon />
@@ -143,11 +160,13 @@ function Header({ categories, products }) {
           </span>
         </button>
       </div>
-      {categoryMenuOpen ? (
+      {categoryMenu !== 'closed' ? (
         <CategoryMenu
           categories={categories}
           products={products}
-          onClose={() => setCategoryMenuOpen(false)}
+          open={categoryMenu === 'open'}
+          onClose={closeCategoryMenu}
+          onExited={removeCategoryMenu}
           openerRef={categoryMenuButtonRef}
         />
       ) : null}

@@ -98,6 +98,66 @@ test('el buscador ocupa la segunda fila completa en mobile', () => {
   );
 });
 
+// Contenido de cada bloque `@media(<query>){…}` de header.css, con llaves balanceadas.
+function headerMedia(query) {
+  const opener = `@media(${query}){`;
+  const blocks = [];
+  let from = headerCss.indexOf(opener);
+  while (from !== -1) {
+    let depth = 1;
+    let index = from + opener.length;
+    while (depth > 0 && index < headerCss.length) {
+      if (headerCss[index] === '{') depth += 1;
+      if (headerCss[index] === '}') depth -= 1;
+      index += 1;
+    }
+    blocks.push(headerCss.slice(from + opener.length, index - 1));
+    from = headerCss.indexOf(opener, index);
+  }
+  return blocks.join('\n');
+}
+
+test('el header de B cierra con la regla roja sin cambiar su altura de escritorio', () => {
+  const top = headerCss.slice(headerCss.indexOf('.top{'), headerCss.indexOf('}', headerCss.indexOf('.top{')));
+  assert.match(top, /height:72px/);
+  assert.match(top, /border-bottom:2px solid var\(--a\)/);
+  assert.match(top, /position:sticky/);
+});
+
+test('en tablet las acciones quedan en la primera fila y el buscador ocupa la segunda', () => {
+  // Antes, entre 761 y 900 px las acciones caían bajo la marca y estiraban «Pedido».
+  const tablet = headerMedia('max-width:900px');
+  assert.match(tablet, /\.actions\{[^}]*grid-column:2;grid-row:1/);
+  assert.match(tablet, /\.top > \.product-search\{[^}]*grid-column:1 \/ -1;grid-row:2/);
+  assert.match(tablet, /\.top > \.product-search\{[^}]*max-width:none/);
+});
+
+test('en 360 px la marca entra completa y en menos queda el logo sin texto cortado', () => {
+  const compact = headerMedia('max-width:374px');
+  assert.match(compact, /\.brand-logo\{height:40px\}/);
+  assert.match(compact, /\.actions\{gap:4px\}/);
+  const tiny = headerMedia('max-width:359px');
+  assert.match(tiny, /\.brand-text\{display:none\}/);
+  assert.doesNotMatch(tiny, /\.brand-logo\{[^}]*display:none/);
+  assert.doesNotMatch(tiny, /\.(?:cart|menu-toggle|export-button|actions)\{[^}]*display:none/);
+  assert.ok(
+    headerJsx.includes('aria-label="Ir al inicio"'),
+    'la marca conserva su nombre accesible aunque el texto no se vea'
+  );
+});
+
+test('el logo reserva su caja antes de cargar para no mover el buscador', async () => {
+  // Sin dimensiones, al cargar el logo la marca y el buscador se corrían (CLS 0,0009 a 1440 px).
+  const sharp = (await import('sharp')).default;
+  const logo = await sharp(
+    new URL('../../assets/Real_Step_logo.jpeg', import.meta.url).pathname
+  ).metadata();
+  assert.match(headerJsx, /className="brand-logo"/);
+  assert.ok(headerJsx.includes(`width="${logo.width}"`), 'width debe ser el ancho real del logo');
+  assert.ok(headerJsx.includes(`height="${logo.height}"`), 'height debe ser el alto real del logo');
+  assert.match(headerCss, /\.brand-logo\{[^}]*width:auto;[^}]*height:64px/);
+});
+
 test('el overflow se corrige en origen, sin ocultarlo globalmente', () => {
   assert.doesNotMatch(
     resetCss,
