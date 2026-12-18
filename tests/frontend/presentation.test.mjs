@@ -28,11 +28,12 @@ test('normaliza ficha con campos textiles y lista de características', () => {
   assert.deepEqual(normalizeSpecifications(null), []);
 });
 
-test('configura portadas para todas las categorías principales previstas', () => {
+test('configura portadas para las categorías y subcategorías previstas', () => {
   assert.deepEqual(Object.keys(categoryEditorialCovers).sort(), [
     'accesorios-medias',
     'bolsos-mochilas',
     'calzado',
+    'calzado-2026-2027',
     'indumentaria-dama',
     'indumentaria-hombre',
     'paletas-padel',

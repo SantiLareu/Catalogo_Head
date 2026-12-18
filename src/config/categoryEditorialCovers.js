@@ -31,6 +31,18 @@ export const categoryEditorialCovers = {
     imageAlt: '',
     mode: 'replace'
   },
+  // Panorámicas entregadas (sin texto): fondo de extremo a extremo a su altura
+  // natural; `contain` las muestra enteras, sin recortar productos.
+  'calzado-2026-2027': {
+    title: 'Calzado-2026/2027',
+    subtitle: null,
+    image: 'editorial/head-2027-calzado-cover.webp',
+    imageWidth: 2098,
+    imageHeight: 749,
+    imageFit: 'contain',
+    imageAlt: 'Cuatro zapatillas HEAD en exhibición sobre una cancha oscura',
+    mode: 'replace'
+  },
   'indumentaria-hombre': {
     title: 'Indumentaria Hombre',
     subtitle: null,
@@ -86,8 +98,11 @@ export const categoryEditorialCovers = {
   'pelotas-squash': {
     title: 'Pelotas Squash',
     subtitle: null,
-    image: null,
-    imageAlt: '',
+    image: 'editorial/head-2027-squash-ball-cover.webp',
+    imageWidth: 2032,
+    imageHeight: 774,
+    imageFit: 'contain',
+    imageAlt: 'Pelota de squash HEAD Prime junto a su caja y su exhibidor',
     mode: 'replace'
   },
   ski: {
@@ -100,8 +115,11 @@ export const categoryEditorialCovers = {
   pop: {
     title: 'Pop',
     subtitle: null,
-    image: null,
-    imageAlt: '',
+    image: 'editorial/head-2027-pop-cover.webp',
+    imageWidth: 2120,
+    imageHeight: 742,
+    imageFit: 'contain',
+    imageAlt: 'Red, carro de pelotas, conos, discos y alfombra HEAD para la cancha',
     mode: 'replace'
   },
   snowboard: {

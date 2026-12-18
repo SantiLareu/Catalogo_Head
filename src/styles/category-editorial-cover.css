@@ -1,19 +1,22 @@
+/* Portada de categoría (B — Evolution Performance): bloque negro con regla
+   roja; con foto, el título se apoya en un sombreado que asegura su lectura. */
 .category-editorial-cover{
   position:relative;
   display:grid;
-  padding:clamp(128px,13vw,208px) 4vw clamp(104px,10vw,160px);
-  border-top:1px solid var(--l);
-  background:#f7f7f7;
-  color:var(--b);
+  padding:clamp(72px,8vw,120px) 4vw clamp(40px,5vw,72px);
+  border-bottom:6px solid var(--a);
+  background:var(--b);
+  color:var(--w);
 }
 .category-editorial-cover--without-image{
   grid-template-columns:minmax(0,1fr);
+  background:var(--b);
 }
 .category-editorial-cover--with-image{
   isolation:isolate;
   grid-template-columns:minmax(0,1fr);
   grid-template-rows:minmax(0,1fr);
-  height:580px;
+  height:clamp(360px,36vw,520px);
   padding:0;
   overflow:hidden;
   background:#111;
@@ -23,7 +26,9 @@
   content:"";
   z-index:1;
   grid-area:1 / 1;
-  background:rgba(0,0,0,.1);
+  background:
+    linear-gradient(180deg,rgba(11,11,11,0) 35%,rgba(11,11,11,.82) 100%),
+    linear-gradient(90deg,rgba(11,11,11,.55) 0,rgba(11,11,11,0) 60%);
   pointer-events:none;
 }
 .category-editorial-cover-copy{
@@ -34,24 +39,25 @@
   grid-area:1 / 1;
   align-self:end;
   max-width:1280px;
-  padding:clamp(48px,6vw,80px) 4vw clamp(118px,12vw,170px);
+  padding:clamp(32px,4vw,56px) 4vw;
 }
 .category-editorial-cover--without-image .category-editorial-cover-copy{
   max-width:1120px;
 }
 .category-editorial-cover h2{
   max-width:11ch;
-  margin:.12em 0 0;
+  margin:0;
   font-size:clamp(46px,7vw,100px);
+  font-weight:900;
   line-height:.84;
-  letter-spacing:-.075em;
+  letter-spacing:-.06em;
   text-wrap:balance;
   text-transform:uppercase;
 }
 .category-editorial-cover-subtitle{
   max-width:620px;
   margin:clamp(28px,3vw,44px) 0 0;
-  color:var(--m);
+  color:var(--l);
   font-size:clamp(60px,2vw,25px);
   line-height:1.6;
 }
@@ -92,10 +98,51 @@
   }
 }
 
+/* Rótulo «COLECCIÓN» como bloque rojo con texto negro (5.35:1), legible
+   sobre cualquier foto. */
 .category-editorial-cover .ey{
-    margin:0 0 16px;
-    font-size:25px;
-    font-weight:900;
-    letter-spacing:.25em;
-    text-transform:uppercase;
+  display:inline-block;
+  margin:0 0 14px;
+  padding:4px 8px;
+  background:var(--a);
+  color:var(--b);
+  font-size:12px;
+  font-weight:900;
+  letter-spacing:.2em;
+  line-height:1.2;
+  text-transform:uppercase;
+}
+
+/* Panorámicas con los productos a la derecha (Calzado 2026/2027, POP, Pelotas
+   Squash), en todos los anchos: la foto ocupa la portada de extremo a extremo a
+   su altura natural, sin recorte ni sombreado, y el título va encima, en el
+   sector oscuro de la izquierda (menos del 34 % del ancho, donde no hay
+   productos). Tipografía en `cqi` para que entre igual de 320 a 1500 px. Los
+   IDs ganan a las reglas mobile de responsive.css sin depender del orden. */
+:is(#categoria-calzado-2026-2027,#categoria-pop,#categoria-pelotas-squash) > .category-editorial-cover--with-image{
+  container-type:inline-size;
+  grid-template-rows:auto;
+  height:auto;
+}
+:is(#categoria-calzado-2026-2027,#categoria-pop,#categoria-pelotas-squash) > .category-editorial-cover--with-image::after{
+  display:none;
+}
+:is(#categoria-calzado-2026-2027,#categoria-pop,#categoria-pelotas-squash) > .category-editorial-cover--with-image .category-editorial-cover-media{
+  height:auto;
+}
+:is(#categoria-calzado-2026-2027,#categoria-pop,#categoria-pelotas-squash) > .category-editorial-cover--with-image .category-editorial-cover-media img{
+  height:auto;
+  max-height:none;
+}
+:is(#categoria-calzado-2026-2027,#categoria-pop,#categoria-pelotas-squash) > .category-editorial-cover--with-image .category-editorial-cover-copy{
+  grid-area:1 / 1;
+  align-self:center;
+  padding:4cqi;
+}
+:is(#categoria-calzado-2026-2027,#categoria-pop,#categoria-pelotas-squash) > .category-editorial-cover--with-image h2{
+  max-width:11ch;
+  font-size:clamp(16px,5.4cqi,86px);
+  line-height:.84;
+  letter-spacing:-.06em;
+  overflow-wrap:normal;
 }
