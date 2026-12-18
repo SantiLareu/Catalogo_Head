@@ -1,0 +1,73 @@
+/* Performance Flow oscuro (head-2027-performance-flow-integration T2): una sola
+   capa decorativa dentro de #catalog-sections, detrás de las fichas. La capa
+   cubre el contenedor y recorta con overflow:clip (hidden rompería el sticky);
+   adentro, un escenario sticky del alto de la vista con las estelas y ondas del
+   artboard aprobado (lab/artboard-source/flow/style.css, sólo el tono oscuro).
+   Las fichas, fotos, precios y controles no cambian: ninguna regla las toca. */
+#catalog-sections{position:relative;isolation:isolate}
+.performance-flow{position:absolute;inset:0;z-index:-1;overflow:clip;pointer-events:none}
+.performance-flow[data-flow="dark"]{background:var(--b)}
+.performance-flow-stage{position:sticky;top:0;height:100vh;overflow:hidden;--f-ink:#fff;--f-ink-a:.8;--f-band:.08;--f-shade:#000;--f-shade-a:.5;--f-trace:rgba(255,255,255,.12);--f-path:rgba(255,255,255,.09);--f-ring:rgba(255,255,255,.5);background:radial-gradient(80% 60% at 100% 0,rgba(255,255,255,.06),rgba(255,255,255,0)),linear-gradient(#0b0b0b,#111 55%,#0b0b0b)}
+.performance-flow-stage .f-ink{stop-color:var(--f-ink);stop-opacity:var(--f-ink-a)}
+.performance-flow-stage .f-ink--end{stop-opacity:0}
+.performance-flow-stage .f-shade{stop-color:var(--f-shade);stop-opacity:var(--f-shade-a)}
+.performance-flow-stage .f-band--shade{fill:url(#f-grad-ribbon-shade);opacity:1}
+.performance-flow-stage .f-ribbons{position:absolute;inset:0;width:100%;height:100%;transform-origin:50% 50%;transition:transform var(--motion-duration-slow) var(--motion-ease-standard)}
+.performance-flow-stage .f-band{fill:url(#f-grad-ribbon);opacity:var(--f-band)}
+.performance-flow-stage .f-band--thin{opacity:calc(var(--f-band) * .75)}
+.performance-flow-stage .f-band--shade.f-band--thin{opacity:.7}
+.performance-flow-stage .f-trace{fill:none;stroke:var(--f-trace);stroke-width:1.2;vector-effect:non-scaling-stroke}
+.performance-flow-stage .f-side{position:absolute;top:0;bottom:0;width:50%}
+.performance-flow-stage .f-side--l{left:0}
+.performance-flow-stage .f-side--r{right:0;transform:scaleX(-1)}
+.performance-flow-stage .f-paths{position:absolute;inset:0;overflow:visible}
+.performance-flow-stage .f-path{fill:none;stroke:var(--f-path);stroke-width:1}
+.performance-flow-stage .f-swoosh{position:absolute}
+.performance-flow-stage .f-swoosh svg{position:absolute;inset:0;display:block;width:100%;height:100%;overflow:visible}
+.performance-flow-stage .f-swoosh path{fill:url(#f-grad-swoosh)}
+.performance-flow-stage .f-swoosh.f-accent path{transition:opacity var(--motion-duration-slow) var(--motion-ease-standard)}
+.performance-flow-stage .f-ring{position:absolute;left:-84px;width:220px;height:220px}
+.performance-flow-stage .f-ring svg{position:absolute;inset:0;display:block;width:100%;height:100%;fill:none;stroke:var(--f-ring);stroke-width:1.6}
+.performance-flow-stage .f-ring .f-ring-outer{stroke-dasharray:3 7}
+/* Pose estática (antes de Motion, en pausa cancelada o con movimiento reducido):
+   cada estela descansa sobre su arco. */
+.performance-flow-stage [data-track="swoosh"]{transform:rotate(calc((.5 - var(--ph)) * 40deg));opacity:var(--a)}
+.performance-flow-stage [data-track="ring"]{transform:scale(calc(.35 + var(--ph) * .8));opacity:calc(.7 - var(--ph) * .5)}
+
+/* Identidad de colección, contenida: las bandas se inclinan y el acento rojo pasa
+   entre estelas y ondas. */
+.performance-flow-stage[data-active-category="calzado-2026-2027"] .f-side--l .f-accent path{fill:url(#f-grad-swoosh-red)}
+.performance-flow-stage[data-active-category="paletas-padel"] .f-ribbons{transform:scaleY(-1)}
+.performance-flow-stage[data-active-category="paletas-padel-preventa-2026"] .f-ribbons{transform:scaleX(-1)}
+.performance-flow-stage[data-active-category="paletas-padel-preventa-2026"] .f-accent path{fill:url(#f-grad-swoosh-red)}
+.performance-flow-stage[data-active-category="paletas-padel-preventa-2026"] .f-ring{--f-ring:rgba(255,48,40,.55)}
+.performance-flow-stage[data-cat-instant] *{transition:none}
+
+/* Sólo con la capa montada: sin el fondo estático de la sección y con una placa
+   clara detrás de cada cabecera. La placa del lab (máx. 880 px) dejaba parte de
+   los títulos largos sobre el fondo oscuro; ocupa el ancho de la cabecera menos
+   2vw por lado. Sin capa, rige el fondo de product.css. */
+.performance-flow[data-flow="dark"] ~ .catalog-section{background:none}
+.performance-flow[data-flow="dark"] ~ .catalog-section > .heading{background:linear-gradient(135deg,transparent 22px,#ececec 22px,#ececec calc(100% - 22px),transparent calc(100% - 22px)) 2vw 0/calc(100% - 4vw) 100% no-repeat}
+.performance-flow[data-flow="dark"] ~ .catalog-section > .heading p:last-child:not(.ey){color:#595959}
+
+/* Control en el flujo, entre el índice y la primera sección: nunca fijo ni sobre
+   una ficha. Pausa o reanuda sólo la animación del fondo. */
+.performance-flow-controls{display:flex;align-items:center;justify-content:flex-end;height:60px;padding:0 4vw;background:var(--b)}
+.performance-flow-toggle{min-height:44px;padding:6px 12px;scroll-margin-top:max(88px,calc(var(--header-height, 72px) + 16px));border:1px solid rgba(255,255,255,.45);border-radius:0;background:var(--b);color:var(--w);font-size:11px;font-weight:900;line-height:1.2;letter-spacing:.08em;text-transform:uppercase}
+.performance-flow-toggle:hover{border-color:var(--w)}
+.performance-flow-toggle:disabled{cursor:default;color:var(--l);border-color:rgba(255,255,255,.45)}
+.performance-flow-toggle:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+
+@media (max-width:768px){
+  .performance-flow-stage .f-desk,.performance-flow-stage .f-band--thin,.performance-flow-stage .f-echo{display:none}
+  .performance-flow-stage .f-swoosh{margin-left:-28px}
+  .performance-flow-stage .f-ring{left:-104px}
+  .performance-flow-controls{padding:0 12px}
+}
+@media (prefers-reduced-motion:reduce){
+  .performance-flow-stage .f-ribbons{transition:none}
+}
+@media (prefers-contrast:more),(forced-colors:active){
+  .performance-flow{display:none}
+}

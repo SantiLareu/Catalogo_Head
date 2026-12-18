@@ -536,6 +536,22 @@ npm run preview
   `assets/editorial/head-2027/category-thumbnails/`, o el derivado de 200 px de
   una foto de producto de la categoría, configurados en
   `src/config/categoryIndexImages.js`.
+- Fondo del catálogo, Performance Flow oscuro (versión local de prueba, sin
+  publicar; head-2027-performance-flow-integration): una capa decorativa
+  `aria-hidden` y sin eventos dentro de `#catalog-sections`, detrás de las
+  fichas (`PerformanceFlowBackground.jsx`, `src/styles/performance-flow.css`).
+  Las estelas y ondas del artboard aprobado (`performanceFlowTracks.js`) se
+  animan con Motion for React (`motion` 15.0.3 exacta, única dependencia nueva)
+  en un chunk aparte (`PerformanceFlowMotion.jsx`) que se pide recién cuando el
+  catálogo está a medio viewport de entrar; la portada no lo descarga. Sólo
+  transform/opacity en WAAPI, sin trabajo de React por frame; se detiene fuera
+  de vista y con la pestaña oculta. Mobile usa 6 pistas en vez de 14. Con
+  movimiento reducido queda la pose estática oscura. Con contraste alto, sin
+  soporte o si el chunk falla, rige el fondo estático de `product.css`. Las
+  cabeceras claras llevan una placa `#ececec` sólo con la capa activa. Entre el
+  índice y la primera sección, «Pausar/Reanudar animación del fondo» (60 px en
+  el flujo) corre las fichas 60 px. Con el build firmado, el verificador de
+  integridad igual descarga el chunk al arrancar.
 
 Al reemplazarlos, conservar las rutas o actualizar conjuntamente la referencia,
 las dimensiones/metadata aplicables y sus tests. Después ejecutar

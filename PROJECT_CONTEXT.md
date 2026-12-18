@@ -117,7 +117,10 @@ App.jsx
   categorías, secciones de catálogo, footer, toast).
 - `src/main.jsx` monta StrictMode, importa los CSS y dispara
   `verifyPublishedIntegrity` en background.
-- `src/components/catalog/` construye secciones por categoría.
+- `src/components/catalog/` construye secciones por categoría y monta, dentro
+  de `#catalog-sections`, la capa Performance Flow detrás de las fichas
+  (`PerformanceFlowBackground.jsx`; el motor con `motion/react` llega por
+  `import()` diferido en `PerformanceFlowMotion.jsx`).
 - `src/components/product/` define ProductCard, ProductGallery,
   ProductInfo, QuantitySelector, SizeSelector, VariantSelector,
   Specifications, ThumbnailRail, ProductPrice, ProductActions.
@@ -325,7 +328,13 @@ y **pendiente**.
 - ✔ Fondo del recorrido del catálogo sólo con CSS estático en
   `.catalog-section`: líneas blancas de cancha en los márgenes desde 769 px y
   una luz suave arriba de cada sección; sin imágenes, movimiento ni pedidos, y
-  sin fondo con `prefers-contrast: more`.
+  sin fondo con `prefers-contrast: more`. Es el fallback de Performance Flow.
+- ✔ Performance Flow oscuro detrás de las fichas, en la versión local de
+  prueba sin publicar (head-2027-performance-flow-integration T2). Usa
+  `motion` 15.0.3 exacta, autorizada como única dependencia nueva, en un chunk
+  diferido. Anima con WAAPI y tiene control «Pausar/Reanudar animación del
+  fondo». Con movimiento reducido queda la pose estática; con contraste alto o
+  si el chunk falla, el fondo estático.
 - ✔ Responsive (desktop, tablet, móvil).
 - ✔ Contactos del footer (Instagram, WhatsApp) configurables.
 - ✔ Suite de tests del frontend (115 tests).
