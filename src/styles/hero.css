@@ -1,16 +1,19 @@
+/* Portada B — Evolution Performance (T7, simplificada en T11): una foto por
+   escena en su propia zona y una banda editorial negra estable con el lockup
+   HEAD, la escena actual, las flechas y «Ver categorías». Nada se monta sobre
+   la foto. Sólo tokens de variables.css; los rgba(11,11,11,…) son --b con
+   transparencia. */
 .hero{
-  min-height:580px;
-  display:grid;
-  grid-template-columns:1fr 1.15fr;
-  background:#0b0b0b;
-  color:#fff;
-}
-.hero-copy{
-  padding:80px 7vw;
+  position:relative;
+  isolation:isolate;
   display:flex;
   flex-direction:column;
-  justify-content:center;
+  min-height:clamp(380px,62vh,560px);
+  overflow:hidden;
+  background:var(--b);
+  color:var(--w);
 }
+.hero :focus-visible{outline:3px solid var(--w);outline-offset:2px}
 .ey{
   margin:0 0 10px;
   color:var(--a);
@@ -19,20 +22,409 @@
   letter-spacing:.2em;
   text-transform:uppercase;
 }
-.hero h1{
-  margin:0;
-  font-size:clamp(64px,9vw,138px);
-  line-height:.82;
-  letter-spacing:-.08em;
-}
-.hero-img{
+
+/* Desktop: banda a la izquierda (5/12) y foto a la derecha (7/12). */
+.hero-carousel{
+  position:relative;
   display:grid;
-  place-items:center;
-  background:linear-gradient(140deg,#111,#292929);
+  flex:1;
+  grid-template-columns:minmax(340px,5fr) minmax(0,7fr);
+  touch-action:pan-y;
 }
-.hero-img img{
+.hero-stage{position:relative;grid-area:1 / 2;min-width:0;overflow:hidden;background:var(--b)}
+.hero-slide{
+  position:absolute;
+  inset:0;
+  opacity:0;
+  visibility:hidden;
+  transition:opacity var(--motion-duration-slow) var(--motion-ease-standard),visibility 0s linear var(--motion-duration-slow);
+}
+.hero-slide.is-active{
+  opacity:1;
+  visibility:visible;
+  transition:opacity var(--motion-duration-slow) var(--motion-ease-standard);
+}
+.hero-media{position:absolute;inset:0;margin:0;overflow:hidden;background:var(--b)}
+.hero-media > img{
+  display:block;
   width:100%;
   height:100%;
   object-fit:cover;
-  mix-blend-mode:screen;
+  object-position:var(--hero-position,50% 26%);
+}
+/* Material POP (head-2027-pop): póster vertical entero, sin recorte, sobre un
+   paspartú con los colores de su campaña; el marco no cambia de tamaño. */
+.hero-media--contain{background:var(--hero-mat,var(--b))}
+.hero-media--contain > img{object-fit:contain}
+/* Video de Speed: mismo encuadre que su miniatura; aparece recién al arrancar. */
+.hero-video{
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  object-fit:contain;
+  opacity:0;
+  transition:opacity var(--motion-duration-normal) var(--motion-ease-standard);
+}
+.hero-video.is-started{opacity:1}
+/* Coello y Balls (head-2027-pop-refinement T1): póster entero y, al lado, el
+   hueco de su video con la proporción real, centrados como pareja dentro del
+   marco de siempre. El póster ocupa el alto disponible salvo que deje al
+   video menos de la mitad del ancho; el video entra entero en el resto. Sin
+   recorte ni estiramiento y sin salto al reproducir. */
+.hero-media--pair{container-type:size}
+.hero-pair{
+  --pair-pad:clamp(8px,3cqh,20px);
+  --pair-gap:clamp(8px,2cqw,20px);
+  position:absolute;
+  inset:0;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  align-items:center;
+  align-content:center;
+  justify-content:center;
+  column-gap:var(--pair-gap);
+  padding:var(--pair-pad);
+}
+@supports (width:1cqw){
+  .hero-pair{
+    --pair-ah:calc(100cqh - 2 * var(--pair-pad));
+    --pair-aw:calc(100cqw - 2 * var(--pair-pad));
+    --pair-poster-w:min(calc(var(--pair-ah) * var(--pair-poster-ratio)), calc((var(--pair-aw) - var(--pair-gap)) / 2));
+    --pair-video-w:min(calc(var(--pair-aw) - var(--pair-poster-w) - var(--pair-gap)), calc(var(--pair-ah) * var(--pair-video-ratio)));
+    grid-template-columns:var(--pair-poster-w) var(--pair-video-w);
+  }
+}
+.hero-pair-poster{
+  display:block;
+  width:100%;
+  height:auto;
+  max-height:100%;
+  object-fit:contain;
+}
+.hero-pair-video{display:grid;min-width:0}
+.hero-pair-frame{
+  position:relative;
+  width:100%;
+  max-height:100%;
+  aspect-ratio:var(--pair-video-ratio,1.7778);
+  overflow:hidden;
+  background:var(--b);
+}
+.hero-pair-media{display:block;width:100%;height:100%;object-fit:contain;background:var(--b)}
+/* «Ver campaña»/«Ver video»: ocupa el hueco del video, nunca el póster. */
+.hero-pair-play{
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-content:center;
+  justify-items:center;
+  gap:10px;
+  width:100%;
+  padding:8px;
+  border:0;
+  background:rgba(11,11,11,.72);
+  color:var(--w);
+  font-size:12px;
+  font-weight:900;
+  letter-spacing:.12em;
+  line-height:1.2;
+  text-align:center;
+  text-transform:uppercase;
+  cursor:pointer;
+  transition:background-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.hero-pair-play:hover{background:rgba(11,11,11,.86)}
+.hero .hero-pair-play:focus-visible{outline-offset:-5px}
+.hero-pair-icon{
+  display:grid;
+  place-items:center;
+  width:44px;
+  height:44px;
+  border-radius:50%;
+  background:var(--a);
+  color:var(--b);
+}
+.hero-pair-icon .hero-play-icon{margin-left:3px}
+/* «Activar sonido»/«Silenciar video»: 44 px de toque, como las flechas. En
+   Coello y Balls va en la esquina superior del video, lejos de los controles
+   nativos; en Speed, en la banda junto a «Pausar video». */
+.hero-sound{
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:44px;
+  height:44px;
+  padding:0;
+  border:1px solid rgba(255,255,255,.45);
+  border-radius:50%;
+  background:rgba(11,11,11,.72);
+  color:var(--w);
+  cursor:pointer;
+  transition:background-color var(--motion-duration-fast) var(--motion-ease-standard),color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.hero-sound:hover{background:var(--a);color:var(--b)}
+.hero-sound-icon{display:block}
+.hero-sound--pair{position:absolute;top:6px;right:6px;z-index:1}
+
+.hero-copy{
+  position:relative;
+  z-index:1;
+  display:flex;
+  grid-area:1 / 1;
+  flex-direction:column;
+  justify-content:center;
+  align-items:flex-start;
+  min-width:0;
+  padding:clamp(24px,3vw,40px) clamp(20px,3.4vw,48px) clamp(20px,2.6vw,32px) clamp(16px,4vw,56px);
+  border-right:6px solid var(--a);
+  background:var(--b);
+}
+.hero .hero-ey{display:inline-block;padding:4px 8px;background:var(--a);color:var(--b)}
+.hero h1{margin:0}
+.hero h1:focus{outline:none}
+.hero-title{
+  display:flex;
+  margin:0 0 0 -.04em;
+  padding:.05em .1em .02em 0;
+  overflow:hidden;
+  font-size:clamp(88px,9.4vw,152px);
+  font-weight:900;
+  line-height:.84;
+  letter-spacing:-.065em;
+}
+.hero-title > span{display:inline-block}
+.hero-runway{
+  display:block;
+  width:100%;
+  height:8px;
+  margin:12px 0;
+  background:var(--a);
+  transform-origin:left center;
+}
+.hero-line{
+  margin:0 0 14px;
+  font-size:clamp(13px,1.1vw,16px);
+  font-weight:800;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+}
+/* Escena actual: rótulo de la foto (una línea) y su enlace debajo. Alto
+   fijo para que la banda no cambie de tamaño entre escenas. */
+.hero-scene{
+  display:grid;
+  grid-template-rows:14px 44px;
+  justify-items:start;
+  align-items:center;
+  max-width:100%;
+  margin:0 0 12px;
+}
+.hero-tag{
+  max-width:100%;
+  overflow:hidden;
+  color:var(--l);
+  font-size:10px;
+  font-weight:800;
+  letter-spacing:.12em;
+  line-height:14px;
+  text-overflow:ellipsis;
+  text-transform:uppercase;
+  white-space:nowrap;
+}
+.hero-scene-actions{display:flex;align-items:center;gap:8px;max-width:100%;min-width:0}
+.hero-slide-link{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  max-width:100%;
+  min-height:44px;
+  padding:0 2px;
+  white-space:nowrap;
+  color:var(--w);
+  font-size:13px;
+  font-weight:900;
+  letter-spacing:.12em;
+  text-decoration:none;
+  text-transform:uppercase;
+  transition:color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.hero-slide-link span,
+.hero-slide-link .hero-play-icon{color:var(--a)}
+.hero-slide-link:hover{color:var(--a)}
+button.hero-slide-link{border:0;background:transparent}
+.hero-play-icon{display:block;flex:none}
+.hero-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.hero-controls{
+  display:inline-flex;
+  align-items:center;
+  border:1px solid rgba(255,255,255,.45);
+}
+.hero-controls button{
+  display:grid;
+  place-items:center;
+  width:44px;
+  height:44px;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:var(--w);
+  font-size:24px;
+  line-height:1;
+  transition:background-color var(--motion-duration-fast) var(--motion-ease-standard),color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.hero-controls button:hover{background:var(--a);color:var(--b)}
+.hero-count{min-width:44px;font-size:12px;font-weight:900;letter-spacing:.1em;text-align:center;white-space:nowrap}
+.hero-cta{
+  display:inline-flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  min-height:46px;
+  padding:0 18px;
+  background:var(--a);
+  color:var(--b);
+  font-size:13px;
+  font-weight:900;
+  letter-spacing:.14em;
+  text-decoration:none;
+  text-transform:uppercase;
+  transition:background-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.hero-cta:hover{background:var(--w)}
+
+/* Intro Impact Frame: capa fija sin punteros; sólo transform y opacity. */
+.impact-intro{
+  position:fixed;
+  inset:0;
+  z-index:100;
+  display:none;
+  overflow:hidden;
+  pointer-events:none;
+  contain:strict;
+}
+.impact-intro.is-playing{display:block}
+.impact-intro-bg{position:absolute;inset:0;background:var(--b)}
+.impact-intro-frame{position:absolute;top:0;left:0;width:0;height:0;overflow:hidden;transform-origin:0 0}
+.impact-intro-frame > img{display:block;width:100%;height:100%;object-fit:cover}
+.impact-intro-light{
+  position:absolute;
+  inset:-10% -40%;
+  opacity:0;
+  background:linear-gradient(100deg,transparent 42%,rgba(255,255,255,.26) 50%,transparent 58%);
+}
+.impact-intro-shutter{position:absolute;top:0;left:0;width:100%;height:100%;background:var(--b)}
+.impact-intro-runway{
+  position:absolute;
+  top:0;
+  left:0;
+  width:0;
+  height:3px;
+  opacity:0;
+  background:var(--a);
+  transform-origin:left center;
+}
+.impact-intro-stack{
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-content:center;
+  justify-items:center;
+  gap:16px;
+  color:var(--w);
+}
+.impact-intro-type{
+  display:flex;
+  padding:.03em .12em .02em .02em;
+  overflow:hidden;
+  font-size:clamp(96px,26vw,360px);
+  font-weight:900;
+  line-height:.9;
+  letter-spacing:-.07em;
+}
+.impact-intro-type > span{display:inline-block}
+.impact-intro-rule{
+  display:block;
+  width:min(62vw,700px);
+  height:4px;
+  background:var(--a);
+  transform-origin:left center;
+}
+.impact-intro-meta{
+  color:var(--l);
+  font-size:11px;
+  font-weight:800;
+  letter-spacing:.32em;
+  text-transform:uppercase;
+}
+.impact-intro.is-playing .impact-intro-frame,
+.impact-intro.is-playing .impact-intro-shutter,
+.impact-intro.is-playing .impact-intro-type{will-change:transform}
+.impact-intro-skip{
+  position:fixed;
+  right:16px;
+  bottom:max(16px,env(safe-area-inset-bottom));
+  z-index:110;
+  display:inline-flex;
+  align-items:center;
+  gap:10px;
+  min-height:44px;
+  padding:0 16px;
+  border:1px solid rgba(255,255,255,.45);
+  background:rgba(11,11,11,.82);
+  color:var(--w);
+  font-size:12px;
+  font-weight:800;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+}
+.impact-intro-skip[hidden]{display:none}
+.impact-intro-skip kbd{padding:2px 6px;border:1px solid rgba(255,255,255,.4);font:inherit;font-size:10px}
+.impact-intro-skip:focus-visible{outline:3px solid var(--w);outline-offset:2px}
+
+/* Reproductor modal de videos promocionales (head-2027-pop): el video entero,
+   centrado sobre negro, con controles nativos y cierre fijo arriba. */
+.promo-video{
+  position:fixed;
+  inset:0;
+  z-index:200;
+  display:grid;
+  place-items:center;
+  padding:64px 16px 16px;
+  background:rgba(11,11,11,.94);
+  outline:none;
+}
+.promo-video-frame{
+  width:min(100%,1280px,calc((100vh - 80px) * var(--promo-aspect,1.7778)));
+  aspect-ratio:var(--promo-aspect,1.7778);
+  border-top:4px solid var(--a);
+  background:var(--b);
+}
+@supports (height:100dvh){
+  .promo-video-frame{width:min(100%,1280px,calc((100dvh - 80px) * var(--promo-aspect,1.7778)))}
+}
+.promo-video-media{display:block;width:100%;height:100%;object-fit:contain;background:var(--b)}
+/* absolute (no fixed): useFocusTrap descarta los elementos sin offsetParent. */
+.promo-video-close{
+  position:absolute;
+  top:max(12px,env(safe-area-inset-top));
+  right:max(12px,env(safe-area-inset-right));
+  display:grid;
+  place-items:center;
+  width:44px;
+  height:44px;
+  padding:0;
+  border:1px solid rgba(255,255,255,.45);
+  background:transparent;
+  color:var(--w);
+  font-size:28px;
+  line-height:1;
+  transition:background-color var(--motion-duration-fast) var(--motion-ease-standard),color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.promo-video-close:hover{background:var(--a);color:var(--b)}
+.promo-video :focus-visible{outline:3px solid var(--w);outline-offset:2px}
+
+@media (prefers-reduced-motion: reduce){
+  .impact-intro,
+  .impact-intro-skip{display:none !important}
 }

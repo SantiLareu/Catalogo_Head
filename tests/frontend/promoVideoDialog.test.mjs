@@ -1,0 +1,439 @@
+// head-2027-pop T2 (S5, S7–S9, S14–S22): reproductor modal reutilizable para
+// los videos promocionales y ciclo de vida del video de Speed en la portada.
+// head-2027-pop-refinement T1 (S3, S7, S8): Coello y Balls se reproducen en la
+// escena, junto a su póster, con el mismo controlador que Speed (con sonido,
+// pausa y vigilancia de arranque). Pedido posterior: todos arrancan solos y
+// silenciados; el sonido sólo cambia el `muted` del mismo elemento. Los
+// controladores de heroPromoMedia.js se
+// prueban con un <video> falso; el componente y su integración, por su
+// contrato en el código fuente.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  HERO_VIDEO_STALL_MS,
+  isVideoAudible,
+  playVideo,
+  releaseVideo,
+  setVideoSound,
+  startDialogVideo,
+  startInlineVideo
+} from '../../src/components/layout/heroPromoMedia.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const read = (relativePath) => readFile(path.join(repoRoot, relativePath), 'utf8');
+
+// <video> mínimo: atributos, listeners y un play() que se resuelve o rechaza
+// cuando la prueba lo decide.
+function fakeVideo() {
+  const attributes = new Map();
+  const listeners = new Map();
+  const log = [];
+  let pending = null;
+  const video = {
+    log,
+    muted: false,
+    defaultMuted: false,
+    volume: 1,
+    playsInline: false,
+    paused: true,
+    ended: false,
+    setAttribute(name, value) {
+      attributes.set(name, String(value));
+      if (name === 'src') log.push(`src:${value}`);
+    },
+    removeAttribute(name) {
+      attributes.delete(name);
+      log.push(`remove:${name}`);
+    },
+    hasAttribute: (name) => attributes.has(name),
+    getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
+    get src() {
+      return attributes.get('src') ?? '';
+    },
+    set src(value) {
+      video.setAttribute('src', value);
+    },
+    load() {
+      log.push('load');
+    },
+    pause() {
+      video.paused = true;
+      log.push('pause');
+    },
+    play() {
+      log.push(`play:muted=${video.muted}`);
+      return new Promise((resolve, reject) => {
+        pending = {
+          resolve: () => {
+            video.paused = false;
+            resolve();
+          },
+          reject: () => reject(new DOMException('blocked', 'NotAllowedError'))
+        };
+      });
+    },
+    get pending() {
+      return pending;
+    },
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener(type, listener) {
+      listeners.get(type)?.delete(listener);
+    },
+    emit(type) {
+      [...(listeners.get(type) || [])].forEach((listener) => listener({ type }));
+    },
+    get listenerCount() {
+      return [...listeners.values()].reduce((sum, set) => sum + set.size, 0);
+    }
+  };
+  return video;
+}
+
+// ------------------------------------------------------- video en portada
+
+test('startInlineVideo: silencia antes de asignar la fuente, playsinline y reproduce', async () => {
+  const video = fakeVideo();
+  const events = [];
+  startInlineVideo(video, {
+    src: '/assets/speed.mp4',
+    onPlaying: () => events.push('playing'),
+    onBlocked: () => events.push('blocked'),
+    onEnded: () => events.push('ended'),
+    timers: fakeTimers()
+  });
+  assert.equal(video.muted, true);
+  assert.equal(video.defaultMuted, true);
+  assert.equal(video.playsInline, true);
+  assert.equal(video.getAttribute('playsinline'), '');
+  assert.deepEqual(video.log, ['src:/assets/speed.mp4', 'play:muted=true'], 'muted antes de src y de play()');
+  video.pending.resolve();
+  await flush();
+  video.emit('playing');
+  video.emit('ended');
+  assert.deepEqual(events, ['playing', 'ended'], 'avisa recién con el evento real, no al resolver play()');
+});
+
+test('startInlineVideo: un rechazo de play() es bloqueo; un fallo del archivo es error', async () => {
+  const video = fakeVideo();
+  const events = [];
+  startInlineVideo(video, { src: '/s.mp4', onBlocked: () => events.push('blocked'), onError: () => events.push('error'), timers: fakeTimers() });
+  video.pending.reject();
+  await flush();
+  assert.deepEqual(events, ['blocked'], 'política del navegador: queda el mismo elemento para reproducir');
+  video.emit('error');
+  assert.deepEqual(events, ['blocked', 'error']);
+
+  const broken = fakeVideo();
+  const brokenEvents = [];
+  startInlineVideo(broken, { src: '/s.mp4', onBlocked: () => brokenEvents.push('blocked'), onError: () => brokenEvents.push('error'), timers: fakeTimers() });
+  broken.error = { code: 4 };
+  broken.emit('error');
+  broken.pending.reject();
+  await flush();
+  assert.deepEqual(brokenEvents, ['error', 'error'], 'el rechazo por un archivo fallido no se toma como bloqueo');
+});
+
+test('startInlineVideo: liberar pausa, quita la fuente, corta la descarga y suelta los listeners', () => {
+  const video = fakeVideo();
+  const release = startInlineVideo(video, { src: '/s.mp4', onEnded() {} });
+  assert.ok(video.listenerCount >= 3);
+  video.log.length = 0;
+  release();
+  assert.deepEqual(video.log, ['pause', 'remove:src', 'load'], 'load() sin src libera decodificador y red');
+  assert.equal(video.hasAttribute('src'), false);
+  assert.equal(video.listenerCount, 0);
+});
+
+test('startInlineVideo: tras liberar, un play() rechazado o eventos tardíos no avisan a la escena nueva', async () => {
+  const video = fakeVideo();
+  const events = [];
+  const release = startInlineVideo(video, {
+    src: '/s.mp4',
+    onPlaying: () => events.push('playing'),
+    onBlocked: () => events.push('blocked'),
+    onEnded: () => events.push('ended')
+  });
+  const late = video.pending;
+  release();
+  late.reject(); // AbortError del load() de la liberación
+  await flush();
+  video.emit('ended');
+  video.emit('playing');
+  assert.deepEqual(events, []);
+});
+
+test('startInlineVideo y startDialogVideo sin elemento o sin fuente no hacen nada', () => {
+  for (const start of [startInlineVideo, startDialogVideo]) {
+    assert.equal(typeof start(null, { src: '/s.mp4' }), 'function');
+    const video = fakeVideo();
+    start(video, {})();
+    assert.deepEqual(video.log, [], 'sin fuente no toca el elemento');
+  }
+});
+
+test('playVideo tolera play() sin promesa o que lanza', async () => {
+  await playVideo({ play: () => undefined });
+  await assert.rejects(playVideo({ play: () => { throw new Error('x'); } }));
+});
+
+test('releaseVideo es idempotente y acepta null', () => {
+  releaseVideo(null);
+  const video = fakeVideo();
+  releaseVideo(video);
+  releaseVideo(video);
+  assert.deepEqual(video.log, ['pause', 'remove:src', 'load', 'pause', 'remove:src', 'load']);
+});
+
+// Temporizadores falsos para la vigilancia de arranque.
+function fakeTimers() {
+  let now = 0;
+  let seq = 0;
+  const timers = new Map();
+  return {
+    setTimeout(callback, delay) {
+      seq += 1;
+      timers.set(seq, { callback, at: now + delay });
+      return seq;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers.entries()].filter(([, timer]) => timer.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].callback();
+      }
+      now = end;
+    },
+    get pending() {
+      return timers.size;
+    }
+  };
+}
+
+test('startInlineVideo: Coello y Balls también arrancan silenciados, antes de la fuente; ya no hay arranque con sonido', async () => {
+  const video = fakeVideo();
+  const events = [];
+  startInlineVideo(video, { src: '/coello.mp4', sound: true, onPlaying: () => events.push('playing'), timers: fakeTimers() });
+  assert.equal(video.muted, true, 'el sonido es una elección posterior del usuario');
+  assert.equal(video.defaultMuted, true);
+  assert.equal(video.playsInline, true);
+  assert.equal(video.getAttribute('playsinline'), '');
+  assert.deepEqual(video.log, ['src:/coello.mp4', 'play:muted=true']);
+  video.pending.resolve();
+  await flush();
+  video.emit('playing');
+  assert.deepEqual(events, ['playing']);
+});
+
+test('startInlineVideo: avisa el sonido real del elemento en cada volumechange (botón o controles nativos) y nunca tras liberar', () => {
+  const video = fakeVideo();
+  const events = [];
+  const release = startInlineVideo(video, { src: '/balls.mp4', onSoundChange: (value) => events.push(value), timers: fakeTimers() });
+  video.emit('volumechange');
+  video.muted = false;
+  video.emit('volumechange');
+  video.volume = 0;
+  video.emit('volumechange');
+  video.volume = 0.5;
+  video.emit('volumechange');
+  assert.deepEqual(events, [false, true, false, true], 'sin silencio y con volumen: suena');
+  release();
+  video.muted = true;
+  video.emit('volumechange');
+  assert.deepEqual(events, [false, true, false, true]);
+  assert.equal(video.listenerCount, 0);
+});
+
+test('setVideoSound e isVideoAudible: sólo cambian el silencio del mismo elemento; sin recargar, reproducir ni tocar la fuente', async () => {
+  const timers = fakeTimers();
+  const video = fakeVideo();
+  startInlineVideo(video, { src: '/balls.mp4', timers });
+  video.pending.resolve();
+  await flush();
+  video.log.length = 0;
+  assert.equal(isVideoAudible(video), false);
+  setVideoSound(video, true);
+  assert.deepEqual([video.muted, video.volume, isVideoAudible(video)], [false, 1, true]);
+  assert.deepEqual(video.log, [], 'ni load(), ni play(), ni src');
+  assert.equal(video.src, '/balls.mp4');
+  assert.equal(video.paused, false, 'sigue reproduciendo');
+  setVideoSound(video, false);
+  assert.deepEqual([video.muted, isVideoAudible(video)], [true, false]);
+  video.volume = 0;
+  setVideoSound(video, true);
+  assert.deepEqual([video.muted, video.volume, isVideoAudible(video)], [false, 1, true], 'con el volumen nativo en 0, activar sonido lo devuelve');
+  assert.deepEqual(video.log, []);
+  assert.equal(timers.pending, 1, 'la vigilancia sigue como estaba');
+  setVideoSound(null, true);
+  assert.equal(isVideoAudible(null), false);
+});
+
+test('startInlineVideo: avisa la pausa del usuario, pero no la pausa que acompaña al final', () => {
+  const video = fakeVideo();
+  const events = [];
+  startInlineVideo(video, {
+    src: '/s.mp4',
+    onPaused: () => events.push('paused'),
+    onEnded: () => events.push('ended'),
+    timers: fakeTimers()
+  });
+  video.emit('pause');
+  assert.deepEqual(events, ['paused']);
+  video.ended = true;
+  video.emit('pause');
+  video.emit('ended');
+  assert.deepEqual(events, ['paused', 'ended'], 'al terminar sólo cuenta ended');
+});
+
+test('startInlineVideo: sin datos ni reproducción durante HERO_VIDEO_STALL_MS avisa que se trabó, una vez', () => {
+  assert.equal(HERO_VIDEO_STALL_MS, 8000);
+  const timers = fakeTimers();
+  const video = fakeVideo();
+  const events = [];
+  startInlineVideo(video, { src: '/s.mp4', onStalled: () => events.push('stalled'), timers });
+  timers.advance(HERO_VIDEO_STALL_MS - 1);
+  assert.deepEqual(events, []);
+  video.emit('progress');
+  timers.advance(HERO_VIDEO_STALL_MS - 1);
+  assert.deepEqual(events, [], 'mientras llegan datos, el arranque lento no se corta');
+  timers.advance(1);
+  assert.deepEqual(events, ['stalled'], 'medio inalcanzable: no cuelga la rotación');
+  timers.advance(60_000);
+  assert.deepEqual(events, ['stalled']);
+});
+
+test('startInlineVideo: reproducir o pausar desarma la vigilancia; un trabón a mitad del video la rearma', () => {
+  const timers = fakeTimers();
+  const video = fakeVideo();
+  const events = [];
+  const release = startInlineVideo(video, { src: '/s.mp4', onStalled: () => events.push('stalled'), timers });
+  video.emit('playing');
+  timers.advance(60_000);
+  assert.deepEqual(events, [], 'reproduciendo no hay plazo');
+  video.emit('waiting');
+  timers.advance(HERO_VIDEO_STALL_MS);
+  assert.deepEqual(events, ['stalled']);
+  video.emit('playing');
+  video.emit('pause');
+  timers.advance(60_000);
+  assert.deepEqual(events, ['stalled'], 'pausado por el usuario no se vigila');
+  video.emit('play');
+  assert.equal(timers.pending, 1, 'reanudar vuelve a vigilar el arranque');
+  release();
+  assert.equal(timers.pending, 0, 'liberar cancela la vigilancia');
+  timers.advance(60_000);
+  assert.deepEqual(events, ['stalled']);
+});
+
+test('startInlineVideo: un play() bloqueado desarma la vigilancia (el bloqueo ya vuelve a 3 s)', async () => {
+  const timers = fakeTimers();
+  const video = fakeVideo();
+  const events = [];
+  startInlineVideo(video, { src: '/s.mp4', onBlocked: () => events.push('blocked'), onStalled: () => events.push('stalled'), timers });
+  video.pending.reject();
+  await flush();
+  timers.advance(60_000);
+  assert.deepEqual(events, ['blocked']);
+});
+
+// ------------------------------------------------------ video del modal
+
+test('startDialogVideo: pide el video recién al abrir, con sonido, y lo detiene al cerrar', async () => {
+  const video = fakeVideo();
+  const release = startDialogVideo(video, { src: '/coello.mp4' });
+  assert.equal(video.muted, false, 'el modal es una reproducción pedida: con sonido');
+  assert.deepEqual(video.log, ['src:/coello.mp4', 'play:muted=false']);
+  video.pending.reject(); // si el navegador no deja, quedan los controles nativos
+  await flush();
+  video.log.length = 0;
+  release();
+  assert.deepEqual(video.log, ['pause', 'remove:src', 'load']);
+});
+
+// ------------------------------------------------ componente e integración
+
+test('PromoVideoDialog: diálogo modal reutilizable con controles nativos, Escape, foco y scroll del proyecto', async () => {
+  const source = await read('src/components/layout/PromoVideoDialog.jsx');
+  assert.match(source, /createPortal\(/);
+  assert.match(source, /role="dialog"/);
+  assert.match(source, /aria-modal="true"/);
+  assert.match(source, /aria-label=\{title\}/);
+  assert.match(source, /useBodyScrollLock\(true\)/, 'inert en #root, sin scroll de fondo y sin salto de posición');
+  assert.match(source, /useFocusTrap\(rootRef, true, onClose\)/, 'Escape cierra y Tab queda dentro');
+  assert.match(source, /closeRef\.current\?\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(source, /return \(\) => originRef\.current\?\.focus\(\{ preventScroll: true \}\)/, 'devuelve el foco al botón exacto');
+  assert.match(source, /useLayoutEffect\(\s*\(\) => startDialogVideo\(videoRef\.current, \{ src \}\)/, 'libera el video en el mismo commit del cierre');
+  const video = source.slice(source.indexOf('<video'), source.indexOf('/>', source.indexOf('<video')));
+  for (const attribute of [/\bcontrols\b/, /\bplaysInline\b/, /preload="none"/, /width=\{width\}/, /height=\{height\}/, /poster=\{poster\}/, /tabIndex=\{0\}/]) {
+    assert.match(video, attribute);
+  }
+  assert.doesNotMatch(video, /\bsrc=|autoPlay|\bmuted\b/, 'la fuente la pone el controlador; sonido y pantalla completa nativos');
+  assert.doesNotMatch(video, /controlsList|disablePictureInPicture/, 'no recorta los controles nativos');
+  assert.match(source, /aria-label="Cerrar video"/);
+  assert.match(source, /event\.target === event\.currentTarget\) onClose\(\)/, 'clic en el fondo cierra');
+  assert.doesNotMatch(source, /dangerouslySetInnerHTML|https?:\/\/|scrollIntoView|scrollTo\(|['"]smooth['"]/);
+});
+
+test('Hero: Coello y Balls ya no abren el modal; sus videos se reproducen en la escena', async () => {
+  const hero = await read('src/components/layout/Hero.jsx');
+  assert.doesNotMatch(hero, /PromoVideoDialog|dialogSlide|dialogTriggerRef|open-dialog|close-dialog|aria-haspopup="dialog"/);
+  assert.match(hero, /import PromoInlineVideo, \{ PlayIcon, SoundToggle \} from '\.\/PromoInlineVideo\.jsx'/);
+  assert.match(hero, /<PlayIcon \/>/, 'icono de reproducción compartido');
+  assert.doesNotMatch(hero, /▶/, 'sin glifo que iOS pinta como emoji');
+});
+
+test('Hero: el video de Speed se monta sólo según el plan, silenciado, sin fuente en el HTML ni controles', async () => {
+  const hero = await read('src/components/layout/Hero.jsx');
+  const video = hero.slice(hero.indexOf('<video'), hero.indexOf('/>', hero.indexOf('<video')));
+  assert.match(hero, /isInline && isActive && videoPlan\.mount \? \(\s*<video/, 'sólo en la escena de Speed activa');
+  for (const attribute of [/key=\{videoPlan\.session\}/, /\bmuted\b/, /\bplaysInline\b/, /preload="metadata"/, /aria-hidden="true"/, /tabIndex=\{-1\}/]) {
+    assert.match(video, attribute);
+  }
+  assert.doesNotMatch(video, /\bsrc=|\bcontrols\b|autoPlay|\bposter=|\bloop\b/);
+  assert.match(hero, /videoPlan\.showPlay \? activeSlide\.video\.label : 'Pausar video'/, '«Reproducir video» con el texto de la escena');
+  assert.match(hero, /playVideo\(video\)\.catch\(/, '«Reproducir video» reproduce dentro del gesto si el autoplay se bloqueó o se pausó');
+  assert.match(hero, /'Pausar video'/);
+  assert.match(hero, /inlineVideoRef\.current\?\.pause\(\)/, '«Pausar video» pausa sólo el video, no la rotación');
+});
+
+test('Hero: un único ciclo de vida para el video de la escena activa, siempre silenciado al arrancar', async () => {
+  const hero = await read('src/components/layout/Hero.jsx');
+  const effect = hero.slice(hero.indexOf('useLayoutEffect(() => {'), hero.indexOf('useEffect(() => {\n    const section'));
+  assert.match(effect, /startInlineVideo\(inlineVideoRef\.current, \{/);
+  assert.doesNotMatch(effect, /\bsound:/, 'ningún arranque con sonido');
+  assert.match(effect, /onSoundChange: \(value\) => dispatch\(\{ type: 'video-sound', session, value \}\)/, 'el rótulo sigue al elemento');
+  for (const [option, type] of [
+    ['onPlaying', 'video-playing'],
+    ['onPaused', 'video-paused'],
+    ['onBlocked', 'video-blocked'],
+    ['onError', 'video-error'],
+    ['onEnded', 'video-ended'],
+    ['onStalled', 'video-stalled']
+  ]) {
+    assert.match(effect, new RegExp(`${option}: \\(\\) => dispatch\\(\\{ type: '${type}', session \\}\\)`), option);
+  }
+  assert.match(effect, /\[videoPlan\.mount, videoPlan\.session, activeVideoSrc\]/, 'el sonido no es dependencia: cambiarlo no reinicia el video');
+  assert.doesNotMatch(effect, /videoPlan\.sound/);
+  assert.equal((hero.match(/startInlineVideo\(/g) || []).length, 1);
+});
+
+test('reproductor: el cierre no es position:fixed, para que useFocusTrap lo incluya en el ciclo de Tab', async () => {
+  const css = await read('src/styles/hero.css');
+  const close = css.match(/\.promo-video-close\{([^}]*)\}/);
+  assert.ok(close, 'regla .promo-video-close');
+  assert.match(close[1], /position:absolute/);
+  assert.doesNotMatch(close[1], /position:fixed/, 'offsetParent null lo saca del ciclo de foco');
+  assert.match(css, /\.promo-video\{[^}]*position:fixed/, 'el diálogo cubre la pantalla');
+});

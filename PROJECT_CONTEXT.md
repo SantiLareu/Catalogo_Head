@@ -306,6 +306,26 @@ y **pendiente**.
 - ✔ Reconciliación remota con `catalog.json` y `cache: 'no-store'`.
 - ✔ Checkout con EmailJS (transitorio).
 - ✔ Header, Hero, menú de categorías, footer, buscador.
+- ✔ Portada con carrusel editorial de cinco escenas (HEAD 2027 con la intro
+  Impact Frame y cuatro con material POP: Coello Collection, Extreme
+  Collection, Padel Balls y Speed Collection), rotación continua cada 3 s
+  sin pausa global (flechas, swipe, hover, foco, menú o salir de vista no la
+  detienen), video de Speed dentro del carrusel que vuelve a la escena 1 al
+  terminar, y Coello y Balls con el póster y su video al lado
+  (`PromoInlineVideo.jsx`, con controles nativos). Los tres videos arrancan
+  solos y silenciados al entrar su escena a la vista (no antes) y sólo suenan
+  si el usuario toca «Activar sonido», que cambia el silencio del mismo
+  elemento sin recargarlo ni mover la escena y vale sólo para ese montaje.
+  Un video en reproducción retiene su escena hasta su fin real; pausado,
+  bloqueado, con error o trabado vuelve a 3 s. «Colección Coello» lleva a la Coello Junior
+  2026. Sin rotación ni autoplay con movimiento reducido; sin la pausa global
+  queda una brecha posible con WCAG 2.2.2, por pedido del usuario
+  (head-2027-pop-refinement). `PromoVideoDialog.jsx` quedó sin uso. Índice
+  de categorías con miniaturas (`src/config/categoryIndexImages.js`).
+- ✔ Fondo del recorrido del catálogo sólo con CSS estático en
+  `.catalog-section`: líneas blancas de cancha en los márgenes desde 769 px y
+  una luz suave arriba de cada sección; sin imágenes, movimiento ni pedidos, y
+  sin fondo con `prefers-contrast: more`.
 - ✔ Responsive (desktop, tablet, móvil).
 - ✔ Contactos del footer (Instagram, WhatsApp) configurables.
 - ✔ Suite de tests del frontend (115 tests).
@@ -328,6 +348,12 @@ y **pendiente**.
 - ⚠ `localStorage` puede ser manipulado; la reconciliación protege
   consistencia, no seguridad.
 - ⚠ La verificación de integridad en el navegador es no bloqueante.
+- ⚠ Con el build firmado, `verifyPublishedIntegrity` descarga al arrancar
+  cada archivo del manifiesto, que incluye todo `dist/`: los tres MP4 de la
+  portada (~19,4 MB, en `assets/editorial/head-2027/pop/`) se bajarían en
+  cada visita aunque la portada sólo los pida al reproducirlos. Revisado en
+  código, no medido sobre un build firmado; cambiar la integridad requiere
+  una tarea aprobada.
 - ⚠ Stock como disponibilidad binaria, no como inventario transaccional.
 
 ### Planificado

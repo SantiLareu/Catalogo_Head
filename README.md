@@ -465,7 +465,66 @@ npm run preview
 ### Assets de la aplicación
 
 - Logo: `assets/Real_Step_logo.jpeg`, consumido por `Header.jsx`.
-- Hero: `assets/2026-padel-coello-heroHeader.jpg`, consumido por `Hero.jsx`.
+- Portada (hero): carrusel editorial de cinco escenas definido en
+  `src/components/layout/heroSlides.js`, con una banda negra fija con HEAD, la
+  escena actual, las flechas y «Ver categorías». La rotación no se detiene:
+  cada escena sin video en curso dura 3 s, también después de usar las
+  flechas o deslizar, con hover, foco, menú u otra actividad de la página, y
+  con la portada fuera de vista. No hay pausa global ni «Repetir intro»
+  (head-2027-pop-refinement). Un video que de verdad se está reproduciendo
+  retiene su escena hasta su fin real y entonces pasa a la siguiente; pausado,
+  bloqueado, con error o trabado (8 s sin datos), la escena vuelve a durar
+  3 s. Mientras el foco de teclado está en la acción propia de la escena, la
+  escena espera para no cambiar su destino bajo la tecla. Con la pestaña
+  oculta no se agenda nada y se retoma al volver. Con movimiento reducido no
+  rota ni reproduce videos solo; las flechas y los videos a pedido siguen.
+  Quitar la pausa global deja una brecha posible con WCAG 2.2.2 (pausar
+  movimiento automático de más de 5 s): queda sólo `prefers-reduced-motion`,
+  por pedido expreso del usuario.
+  - Escena 1, HEAD 2027: `assets/2026-padel-coello-heroHeader.jpg` (foto
+    campaña 2026) →
+    `assets/editorial/head-2027/2026-padel-coello-heroHeader-{960,1600}.webp`
+    (derivados WebP con Sharp), integrada con la intro Impact Frame. Los
+    derechos de uso de esta foto del repo no están documentados.
+  - Escenas 2–5, material POP entregado: una única copia sin recodificar en
+    `assets/editorial/head-2027/pop/` (`coello-poster.webp`,
+    `coello-collection.mp4`, `extreme-collection.webp`, `balls-poster.webp`,
+    `balls.mp4`, `speed-poster.webp`, `speed-collection.mp4`), referenciada
+    con `new URL(..., import.meta.url)` para que Vite la emita con hash. Los
+    pósters verticales se muestran enteros (`object-fit: contain`) sobre un
+    paspartú CSS con los colores de cada campaña. Coello y Balls muestran el
+    póster y, a su lado, el hueco de su video con la proporción real
+    (`PromoInlineVideo.jsx`, sin recorte ni estiramiento y sin salto al
+    reproducir), con controles nativos. La escena 2 suma «Colección Coello →»
+    hacia la Coello Junior 2026 (`#producto-COELLO_20JUNIOR_202026`), la
+    primera pala de la colección. Speed reproduce su video sobre su miniatura
+    y vuelve a la escena 1 al terminar; «Pausar video» pausa sólo ese video.
+  - Videos de Coello, Balls y Speed: cada uno arranca solo, silenciado e
+    inline apenas su escena entra a la vista (silenciado antes de asignar la
+    fuente, como exige la política de autoplay) y la escena espera su fin
+    real. Nadie escucha audio sin pedirlo: «Activar sonido» (44 px, en la
+    esquina superior del video de Coello y Balls; en Speed, en la banda junto
+    a «Pausar video») cambia sólo el silencio del mismo elemento, sin
+    recargarlo, reiniciarlo ni volver a pedirlo y sin mover la escena, y pasa
+    a «Silenciar video». El rótulo sigue al sonido real del elemento, también
+    si se usa el silencio de los controles nativos. El sonido vale sólo para
+    ese montaje: la escena siguiente, volver a la vista o a la pestaña
+    arrancan otra vez sin sonido. Los tres MP4 tienen pista de audio. Si el
+    navegador bloquea el autoplay, Coello y Balls muestran «Ver campaña»/«Ver
+    video» sobre el hueco y Speed «Reproducir video» (los tres reproducen el
+    mismo elemento en el toque) y la escena dura 3 s, como si el archivo
+    falla. Con movimiento reducido ninguno arranca solo: esperan ese toque y
+    también arrancan sin sonido. Ningún MP4 se pide en la carga inicial ni
+    antes de su escena; se liberan al salir de la escena, de la vista, al
+    terminar o al ocultar la pestaña.
+    `PromoVideoDialog.jsx` ya no se usa en la portada. Extreme enlaza a la
+    categoría Paletas pádel, porque el catálogo no tiene una subcategoría
+    Extreme.
+  - Los recortes de T11 en `assets/editorial/head-2027/refinement/` ya no se
+    usan ni se bundlean.
+  - Con el build firmado, el verificador de integridad descarga al arrancar
+    todo `dist/`, incluidos los ~19,4 MB de estos videos (ver
+    `PROJECT_CONTEXT.md`).
 - Originales de producto: `assets/products/`, referenciados únicamente desde Excel.
 - Derivados responsive: `public/product-images/`, generados automáticamente y no versionados.
 - Manifiesto determinista de derivados: `generated/product-image-derivatives.json`.
