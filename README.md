@@ -472,12 +472,12 @@ npm run preview
   flechas o deslizar, con hover, foco, menú u otra actividad de la página, y
   con la portada fuera de vista. No hay pausa global ni «Repetir intro»
   (head-2027-pop-refinement). Un video que de verdad se está reproduciendo
-  retiene su escena hasta su fin real y entonces pasa a la siguiente; pausado,
-  bloqueado, con error o trabado (8 s sin datos), la escena vuelve a durar
-  3 s. Mientras el foco de teclado está en la acción propia de la escena, la
+  retiene su escena hasta su fin real y entonces pasa a la siguiente; uno que
+  arranca solo la retiene a lo sumo 6 s; pausado, bloqueado, con error o
+  trabado (8 s sin datos), la escena vuelve a durar 3 s. Mientras el foco de teclado está en la acción propia de la escena, la
   escena espera para no cambiar su destino bajo la tecla. Con la pestaña
   oculta no se agenda nada y se retoma al volver. Con movimiento reducido no
-  rota ni reproduce videos solo; las flechas y los videos a pedido siguen.
+  rota ni reproduce videos solos; las flechas y los videos a pedido siguen.
   Quitar la pausa global deja una brecha posible con WCAG 2.2.2 (pausar
   movimiento automático de más de 5 s): queda sólo `prefers-reduced-motion`,
   por pedido expreso del usuario.
@@ -499,10 +499,26 @@ npm run preview
     hacia la Coello Junior 2026 (`#producto-COELLO_20JUNIOR_202026`), la
     primera pala de la colección. Speed reproduce su video sobre su miniatura
     y vuelve a la escena 1 al terminar; «Pausar video» pausa sólo ese video.
-  - Videos de Coello, Balls y Speed: cada uno arranca solo, silenciado e
-    inline apenas su escena entra a la vista (silenciado antes de asignar la
-    fuente, como exige la política de autoplay) y la escena espera su fin
-    real. Nadie escucha audio sin pedirlo: «Activar sonido» (44 px, en la
+  - Videos de Coello, Balls y Speed: la carga inicial no pide ningún MP4.
+    Al entrar a una escena con video (por la rotación, las flechas o el
+    swipe), con la portada a la vista y la pestaña visible, la escena muestra
+    su póster y su botón en el acto y se pide sólo ese MP4, que se verifica
+    (tamaño y SHA-256) y arranca silenciado e inline (silenciado antes de
+    asignar la fuente, como exige la política de autoplay); el botón queda
+    hasta que el video de verdad arranca. El carrusel espera a lo sumo 6 s
+    (`HERO_VIDEO_AUTOSTART_MS`, plazo absoluto que incluye descarga,
+    verificación y `play()`; el progreso no lo extiende): si no arranca, se
+    suelta el video (la descarga se cancela), quedan el póster y el botón, y
+    la escena dura 3 s más. Cambiar de escena, salir de la vista o de la
+    pestaña cancela la descarga pendiente. El intento automático es uno por
+    entrada a la escena: tras el plazo, un bloqueo, un error, salir de la
+    vista o de la pestaña, o un cambio a movimiento reducido o a ahorro de
+    datos, esa escena no lo repite; entrar a otra escena sí. Tocar el botón
+    durante el intento toma el mismo montaje y la misma descarga, sin el
+    plazo de 6 s. Con movimiento reducido o ahorro de datos del navegador
+    (`navigator.connection.saveData`, donde exista) nada arranca solo. Un
+    video que arrancó solo espera su fin real. Nadie escucha audio sin
+    pedirlo: «Activar sonido» (44 px, en la
     esquina superior del video de Coello y Balls; en Speed, en la banda junto
     a «Pausar video») cambia sólo el silencio del mismo elemento, sin
     recargarlo, reiniciarlo ni volver a pedirlo y sin mover la escena, y pasa
@@ -513,10 +529,10 @@ npm run preview
     navegador bloquea el autoplay, Coello y Balls muestran «Ver campaña»/«Ver
     video» sobre el hueco y Speed «Reproducir video» (los tres reproducen el
     mismo elemento en el toque) y la escena dura 3 s, como si el archivo
-    falla. Con movimiento reducido ninguno arranca solo: esperan ese toque y
-    también arrancan sin sonido. Ningún MP4 se pide en la carga inicial ni
-    antes de su escena; se liberan al salir de la escena, de la vista, al
-    terminar o al ocultar la pestaña.
+    falla. Con movimiento reducido o ahorro de datos ninguno arranca solo:
+    esperan ese toque y también arrancan sin sonido. Ningún MP4 se pide en la
+    carga inicial ni antes de su escena; se liberan al salir de la escena, de
+    la vista, al terminar, al vencer el plazo o al ocultar la pestaña.
     `PromoVideoDialog.jsx` ya no se usa en la portada. Extreme enlaza a la
     categoría Paletas pádel, porque el catálogo no tiene una subcategoría
     Extreme.

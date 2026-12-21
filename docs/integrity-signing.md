@@ -148,9 +148,14 @@ manifiesto, el resultado del arranque es `pending`: todo lo demás coincide y
 los videos quedan pendientes. `verified` sólo aparece cuando el manifiesto no
 tiene archivos diferidos.
 
-La portada es estática: ningún video se monta, se descarga ni se verifica
-hasta que el usuario toca «Ver campaña», «Ver video» o «Reproducir video».
-Entonces `src/security/verifiedMedia.js`, con el mismo manifiesto ya
+Ningún video se monta, se descarga ni se verifica en la carga inicial. Un
+video se pide sólo cuando su escena de la portada se vuelve activa a la vista
+(arranque automático silenciado, con un plazo absoluto de 6 s sobre el reloj
+monótono que incluye descarga y verificación; vencido, aunque el navegador
+demore el temporizador, el Blob verificado no se asigna ni se reproduce: se
+suelta y queda la portada con su botón)
+o cuando el usuario toca «Ver campaña», «Ver video» o «Reproducir video».
+Con movimiento reducido o ahorro de datos sólo lo pide ese toque. Entonces `src/security/verifiedMedia.js`, con el mismo manifiesto ya
 autenticado:
 
 - acepta sólo un MP4 presente en el manifiesto firmado cuyo URL protegido
@@ -166,7 +171,7 @@ autenticado:
 
 Pedidos simultáneos del mismo video comparten una descarga y un Blob URL.
 Cuando el último uso lo suelta (cambio de escena, fuera de vista, pestaña
-oculta, fin, error o desmontaje) la descarga en curso se aborta o el URL se
+oculta, plazo del arranque automático vencido, fin, error o desmontaje) la descarga en curso se aborta o el URL se
 revoca; bytes que lleguen tarde se descartan. No hay cache en memoria: una
 reproducción posterior vuelve a descargar y verificar. Un video pausado sigue
 montado para retomarse y se libera al dejar la escena.

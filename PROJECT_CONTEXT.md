@@ -315,9 +315,14 @@ y **pendiente**.
   sin pausa global (flechas, swipe, hover, foco, menú o salir de vista no la
   detienen), video de Speed dentro del carrusel que vuelve a la escena 1 al
   terminar, y Coello y Balls con el póster y su video al lado
-  (`PromoInlineVideo.jsx`, con controles nativos). Los tres videos arrancan
-  solos y silenciados al entrar su escena a la vista (no antes) y sólo suenan
-  si el usuario toca «Activar sonido», que cambia el silencio del mismo
+  (`PromoInlineVideo.jsx`, con controles nativos). Ningún MP4 se pide en la
+  carga inicial; al entrar a una escena con video a la vista se pide sólo ese
+  MP4 verificado y arranca silenciado, con el póster y su botón a la vista
+  hasta que arranca. El carrusel espera a lo sumo 6 s (plazo absoluto); si no
+  arranca quedan póster y botón, sin rearmarse en esa escena. Cambiar de
+  escena, salir de la vista o de la pestaña cancela la descarga pendiente;
+  con movimiento reducido o ahorro de datos queda manual. Sólo suenan si el
+  usuario toca «Activar sonido», que cambia el silencio del mismo
   elemento sin recargarlo ni mover la escena y vale sólo para ese montaje.
   Un video en reproducción retiene su escena hasta su fin real; pausado,
   bloqueado, con error o trabado vuelve a 3 s. «Colección Coello» lleva a la Coello Junior

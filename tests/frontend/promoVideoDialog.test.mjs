@@ -220,8 +220,8 @@ test('startInlineVideo y startDialogVideo sin elemento o sin fuente no hacen nad
     assert.deepEqual(video.log, [], 'sin fuente no toca el elemento');
   }
   const source = manualSource();
-  startInlineVideo(null, { src: '/s.mp4', acquire: source.acquire });
-  startInlineVideo(fakeVideo(), { acquire: source.acquire });
+  startInlineVideo(null, { src: '/s.mp4', acquire: source.acquire }).cancelAutoStart();
+  startInlineVideo(fakeVideo(), { acquire: source.acquire }).cancelAutoStart();
   assert.deepEqual(source.leases, [], 'sin elemento o sin fuente no se pide nada');
 });
 
@@ -370,11 +370,187 @@ function fakeTimers() {
       }
       now = end;
     },
+    // Reloj monótono del mismo tiempo falso (performance.now()).
+    now: () => now,
     get pending() {
       return timers.size;
     }
   };
 }
+
+// --------------------------------------- arranque automático (plazo 6 s)
+// Un único plazo absoluto y monótono por intento automático: se comprueba
+// antes de asignar el Blob URL verificado (y de play()) y ante un `playing`
+// tardío, no sólo cuando corre el temporizador (que el navegador puede
+// demorar). El temporizador y la comprobación terminan en el mismo cierre.
+
+const hasSrcOrPlay = (video) => video.log.some((entry) => entry.startsWith('src:') || entry.startsWith('play'));
+
+test('startInlineVideo automático: a 6100 ms con el temporizador de 6 s todavía en cola, el Blob verificado no se asigna ni se reproduce; suelta todo y avisa el vencimiento una vez', async () => {
+  const timers = fakeTimers();
+  let clock = 0;
+  const video = fakeVideo();
+  const source = manualSource();
+  const events = [];
+  const release = startInlineVideo(video, {
+    src: '/assets/speed.mp4',
+    acquire: source.acquire,
+    autoStartMs: 6000,
+    now: () => clock,
+    onExpired: () => events.push('expired'),
+    onPlaying: () => events.push('playing'),
+    onBlocked: () => events.push('blocked'),
+    onError: () => events.push('error'),
+    timers
+  });
+  // El reloj monótono pasa el plazo, pero el callback agendado no corrió.
+  clock = 6100;
+  source.leases[0].verify('blob:https://catalog.example/late');
+  await flush();
+  assert.equal(hasSrcOrPlay(video), false, 'ni src ni play() después del plazo');
+  assert.equal(video.hasAttribute('src'), false);
+  assert.deepEqual(events, ['expired']);
+  assert.equal(source.leases[0].released, 1, 'el Blob URL se suelta en el acto (falla cerrado)');
+  assert.equal(video.listenerCount, 0, 'sin eventos tardíos');
+  video.emit('playing');
+  timers.advance(60_000);
+  assert.deepEqual(events, ['expired'], 'el temporizador demorado no vuelve a avisar');
+  assert.equal(timers.pending, 0);
+  release();
+  assert.equal(source.leases[0].released, 1, 'liberar después es idempotente');
+  assert.equal(hasSrcOrPlay(video), false);
+});
+
+test('startInlineVideo automático: un `playing` que llega después del plazo (temporizador en cola) no cuenta como arranque: se suelta el video', async () => {
+  const timers = fakeTimers();
+  let clock = 0;
+  const video = fakeVideo();
+  const source = manualSource();
+  const events = [];
+  startInlineVideo(video, {
+    src: '/assets/balls.mp4',
+    acquire: source.acquire,
+    autoStartMs: 6000,
+    now: () => clock,
+    onExpired: () => events.push('expired'),
+    onPlaying: () => events.push('playing'),
+    timers
+  });
+  clock = 5990;
+  source.leases[0].verify();
+  await flush();
+  assert.deepEqual(video.log, ['src:blob:/assets/balls.mp4', 'play:muted=true'], 'antes del plazo asigna y reproduce');
+  clock = 6050;
+  video.emit('playing');
+  assert.deepEqual(events, ['expired'], 'no avisa playing: el arranque llegó tarde');
+  assert.deepEqual(video.log.slice(2), ['pause', 'remove:src', 'load'], 'se detiene y se quita la fuente');
+  assert.equal(source.leases[0].released, 1);
+  timers.advance(60_000);
+  assert.deepEqual(events, ['expired']);
+});
+
+test('startInlineVideo automático: el temporizador vence a los 6 s aunque llegue progreso; aborta la descarga y descarta el Blob tardío', async () => {
+  const timers = fakeTimers();
+  const video = fakeVideo();
+  const source = manualSource();
+  const events = [];
+  startInlineVideo(video, {
+    src: '/assets/coello.mp4',
+    acquire: source.acquire,
+    autoStartMs: 6000,
+    now: timers.now,
+    onExpired: () => events.push('expired'),
+    onStalled: () => events.push('stalled'),
+    onError: () => events.push('error'),
+    timers
+  });
+  const [lease] = source.leases;
+  timers.advance(3000);
+  lease.onProgress();
+  timers.advance(2999);
+  lease.onProgress();
+  assert.deepEqual(events, []);
+  assert.equal(lease.released, 0);
+  timers.advance(1);
+  assert.deepEqual(events, ['expired'], 'el progreso no extiende el plazo');
+  assert.equal(lease.released, 1, 'descarga cancelada');
+  lease.verify();
+  await flush();
+  assert.equal(hasSrcOrPlay(video), false, 'el Blob tardío no se asigna');
+  timers.advance(60_000);
+  assert.deepEqual(events, ['expired'], 'ni vigilancia ni plazo vuelven a avisar');
+  assert.equal(timers.pending, 0);
+});
+
+test('startInlineVideo automático: tomarlo a mano cancela el plazo en el mismo montaje y la misma descarga, aunque verifique después de 6 s', async () => {
+  const timers = fakeTimers();
+  const video = fakeVideo();
+  const source = manualSource();
+  const events = [];
+  const control = startInlineVideo(video, {
+    src: '/assets/speed.mp4',
+    acquire: source.acquire,
+    autoStartMs: 6000,
+    now: timers.now,
+    onExpired: () => events.push('expired'),
+    onPlaying: () => events.push('playing'),
+    onStalled: () => events.push('stalled'),
+    timers
+  });
+  timers.advance(4000);
+  control.cancelAutoStart();
+  timers.advance(3000);
+  assert.deepEqual(events, [], 'sin vencimiento: rige la vigilancia manual de 8 s, rearmada con progreso');
+  source.leases[0].onProgress();
+  source.leases[0].verify();
+  await flush();
+  assert.deepEqual(video.log, ['src:blob:/assets/speed.mp4', 'play:muted=true'], 'reproduce el mismo elemento');
+  assert.equal(source.leases.length, 1, 'sin una segunda descarga');
+  assert.equal(source.leases[0].released, 0);
+  video.emit('playing');
+  timers.advance(60_000);
+  assert.deepEqual(events, ['playing']);
+});
+
+test('startInlineVideo automático: arrancar, bloquearse o fallar antes del plazo lo cierra; sin plazo (pedido manual) nunca vence', async () => {
+  for (const settle of ['playing', 'blocked', 'error']) {
+    const timers = fakeTimers();
+    const video = fakeVideo();
+    const source = manualSource();
+    const events = [];
+    startInlineVideo(video, {
+      src: '/s.mp4',
+      acquire: source.acquire,
+      autoStartMs: 6000,
+      now: timers.now,
+      onExpired: () => events.push('expired'),
+      onPlaying: () => events.push('playing'),
+      onBlocked: () => events.push('blocked'),
+      onError: () => events.push('error'),
+      timers
+    });
+    timers.advance(2000);
+    source.leases[0].verify();
+    await flush();
+    if (settle === 'playing') video.emit('playing');
+    if (settle === 'blocked') video.pending.reject();
+    if (settle === 'error') video.emit('error');
+    await flush();
+    timers.advance(60_000);
+    assert.deepEqual(events, [settle], settle);
+    assert.equal(source.leases[0].released, 0, `${settle}: el elemento queda para la escena`);
+  }
+
+  const timers = fakeTimers();
+  const video = fakeVideo();
+  const source = manualSource();
+  const events = [];
+  startInlineVideo(video, { src: '/s.mp4', acquire: source.acquire, now: () => 60_000, onExpired: () => events.push('expired'), timers });
+  source.leases[0].verify();
+  await flush();
+  assert.deepEqual(video.log, ['src:blob:/s.mp4', 'play:muted=true'], 'pedido manual: asigna aunque haya pasado el tiempo');
+  assert.deepEqual(events, []);
+});
 
 test('startInlineVideo: Coello y Balls también arrancan silenciados, antes de la fuente; ya no hay arranque con sonido', async () => {
   const video = fakeVideo();

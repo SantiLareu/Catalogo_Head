@@ -7,6 +7,7 @@ import PromoInlineVideo, { PlayIcon, SoundToggle } from './PromoInlineVideo.jsx'
 import { getIntroBlocker, readIntroEnvironment } from './heroIntro.js';
 import { playVideo, setVideoSound, startInlineVideo } from './heroPromoMedia.js';
 import {
+  HERO_VIDEO_AUTOSTART_MS,
   carouselReducer,
   createCarouselState,
   getAutoplayDelay,
@@ -21,11 +22,18 @@ import {
 const HERO_IMAGE_SIZES = '(max-width: 768px) 100vw, 70vw';
 const SWIPE_MIN_PX = 48;
 
+// Ahorro de datos del navegador (Network Information API, donde exista): con
+// él los videos de la portada esperan el pedido del usuario.
+function readSaveData() {
+  return typeof navigator !== 'undefined' && navigator.connection?.saveData === true;
+}
+
 function initCarousel(slides) {
   const environment = readIntroEnvironment(window, document);
   return createCarouselState({
     titles: slides.map((slide) => slide.title),
     reducedMotion: environment.reducedMotion,
+    saveData: readSaveData(),
     // Mientras la intro de carga pueda reproducirse, el carrusel espera.
     introActive: getIntroBlocker(environment) === null,
     videoKinds: slides.map((slide) => slide.video?.kind ?? null)
@@ -52,6 +60,7 @@ function Hero() {
   const firstImageRef = useRef(null);
   const swipeRef = useRef(null);
   const inlineVideoRef = useRef(null);
+  const inlineControlRef = useRef(null);
   const autoplayDelay = getAutoplayDelay(carousel);
   const videoPlan = getInlineVideoPlan(carousel);
   const slideCount = heroSlides.length;
@@ -68,25 +77,35 @@ function Hero() {
     return scheduleAutoplay(autoplayDelay, () => dispatch({ type: 'auto' }));
   }, [autoplayDelay, carousel.index]);
 
-  // Video de la escena activa (Coello, Balls y Speed, silenciados y sólo a
-  // pedido del usuario): fuente verificada (Blob URL de verifiedMedia.js)
-  // asignada sólo mientras el plan lo monta; al desmontarse (escena, vista,
-  // pestaña, error, fin) se libera en el mismo commit y se suelta la descarga
-  // o el URL. El sonido no es dependencia: cambiarlo nunca reinicia ni vuelve
-  // a pedir.
+  // Video de la escena activa (Coello, Balls y Speed, siempre silenciados al
+  // arrancar; solos al entrar a su escena o a pedido del usuario): fuente
+  // verificada (Blob URL de verifiedMedia.js) asignada sólo mientras el plan
+  // lo monta; al desmontarse (escena, vista, pestaña, plazo, error, fin) se
+  // libera en el mismo commit y se suelta la descarga o el URL. El sonido no
+  // es dependencia: cambiarlo nunca reinicia ni vuelve a pedir. Un montaje
+  // automático lleva el único plazo absoluto de 6 s, que vive en el
+  // controlador (reloj monótono, comprobado también antes de asignar la
+  // fuente); `autoPending` se lee sólo al montar: tomarlo a mano no remonta.
   useLayoutEffect(() => {
     if (!videoPlan.mount) return undefined;
     const session = videoPlan.session;
-    return startInlineVideo(inlineVideoRef.current, {
+    const control = startInlineVideo(inlineVideoRef.current, {
       src: activeVideoSrc,
+      autoStartMs: videoPlan.autoPending ? HERO_VIDEO_AUTOSTART_MS : null,
       onPlaying: () => dispatch({ type: 'video-playing', session }),
       onPaused: () => dispatch({ type: 'video-paused', session }),
       onBlocked: () => dispatch({ type: 'video-blocked', session }),
       onError: () => dispatch({ type: 'video-error', session }),
       onEnded: () => dispatch({ type: 'video-ended', session }),
       onStalled: () => dispatch({ type: 'video-stalled', session }),
+      onExpired: () => dispatch({ type: 'video-timeout', session }),
       onSoundChange: (value) => dispatch({ type: 'video-sound', session, value })
     });
+    inlineControlRef.current = control;
+    return () => {
+      inlineControlRef.current = null;
+      control();
+    };
   }, [videoPlan.mount, videoPlan.session, activeVideoSrc]);
 
   useEffect(() => {
@@ -108,12 +127,17 @@ function Hero() {
     const onMotion = (event) => dispatch({ type: 'reduced-motion', value: event.matches });
     motionQuery?.addEventListener?.('change', onMotion);
 
+    const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
+    const onConnection = () => dispatch({ type: 'save-data', value: readSaveData() });
+    connection?.addEventListener?.('change', onConnection);
+
     if (firstImageRef.current?.complete) dispatch({ type: 'hero-ready' });
 
     return () => {
       observer?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       motionQuery?.removeEventListener?.('change', onMotion);
+      connection?.removeEventListener?.('change', onConnection);
     };
   }, []);
 
@@ -128,12 +152,15 @@ function Hero() {
 
   // «Reproducir video» de Speed y el botón del hueco de Coello y Balls: si el
   // autoplay se bloqueó o el usuario lo pausó, reproduce el mismo elemento
-  // dentro del gesto; si no (sin montar, terminado o con error), el pedido
-  // monta un elemento nuevo y lo inicia, también silenciado.
+  // dentro del gesto; durante el arranque automático toma ese mismo montaje
+  // (sin volver a descargar) y cancela su plazo ya, en el gesto, para que no
+  // venza antes del pedido; si no (sin montar, terminado o con error), el
+  // pedido monta un elemento nuevo y lo inicia, también silenciado.
   const playInline = () => {
     const video = inlineVideoRef.current;
     const { session } = videoPlan;
     const inPlace = videoPlan.mount && (carousel.videoStatus === 'blocked' || carousel.videoStatus === 'paused');
+    inlineControlRef.current?.cancelAutoStart();
     dispatch({ type: 'video-request' });
     if (inPlace && video) {
       playVideo(video).catch(() => dispatch({ type: 'video-blocked', session }));

@@ -9,6 +9,8 @@
 import { acquireVerifiedMedia } from '../../security/verifiedMedia.js';
 
 const NOOP = () => {};
+// Control vacío del video de la portada (sin elemento o sin fuente).
+const IDLE_INLINE_CONTROL = Object.assign(() => {}, { cancelAutoStart: NOOP });
 
 // Sin reproducción ni datos nuevos durante este plazo, el arranque (o un
 // trabón a mitad del video) se da por trabado: la escena vuelve a durar 3 s y
@@ -58,6 +60,13 @@ export function setVideoSound(video, on) {
 // acompaña al final no cuenta como pausa del usuario. `src` identifica el
 // video; `acquire` (verifiedMedia.js) entrega el Blob URL verificado y la
 // vigilancia de arranque cubre también su descarga, rearmada con su progreso.
+// Arranque automático (`autoStartMs`): un único plazo absoluto sobre el reloj
+// monótono (`now`, performance.now()), fijado al montar; el progreso no lo
+// extiende. Se comprueba antes de asignar el Blob URL (y de play()) y ante un
+// `playing` tardío, además de con su temporizador, porque el navegador puede
+// demorar los callbacks. Vencido, suelta elemento y fuente y avisa
+// `onExpired` una sola vez. Arrancar, bloquearse o fallar antes del plazo lo
+// cierran; `cancelAutoStart()` (pedido del usuario) lo cancela sin remontar.
 export function startInlineVideo(
   video,
   {
@@ -69,14 +78,25 @@ export function startInlineVideo(
     onError,
     onEnded,
     onStalled,
+    onExpired,
     onSoundChange,
+    autoStartMs = null,
+    now = () => globalThis.performance.now(),
     stallMs = HERO_VIDEO_STALL_MS,
     timers = globalThis
   } = {}
 ) {
-  if (!video || !src) return NOOP;
+  if (!video || !src) return IDLE_INLINE_CONTROL;
   let live = true;
   let watchdog = null;
+  let deadlineAt = autoStartMs == null ? null : now() + autoStartMs;
+  let deadlineTimer = null;
+  const closeAutoStart = () => {
+    deadlineAt = null;
+    if (deadlineTimer != null) timers.clearTimeout(deadlineTimer);
+    deadlineTimer = null;
+  };
+  const autoStartExpired = () => deadlineAt != null && now() >= deadlineAt;
   const disarm = () => {
     if (watchdog != null) timers.clearTimeout(watchdog);
     watchdog = null;
@@ -95,6 +115,11 @@ export function startInlineVideo(
       if (watchdog != null) arm();
     },
     playing: () => {
+      if (autoStartExpired()) {
+        expire();
+        return;
+      }
+      closeAutoStart();
       disarm();
       if (live) onPlaying?.();
     },
@@ -107,6 +132,7 @@ export function startInlineVideo(
       if (live) onEnded?.();
     },
     error: () => {
+      closeAutoStart();
       disarm();
       if (live) onError?.();
     },
@@ -126,31 +152,13 @@ export function startInlineVideo(
       if (live && watchdog != null) arm();
     }
   });
-  Promise.resolve(lease?.ready).then((result) => {
-    if (!live) return;
-    if (result?.status !== 'verified' || !result.url) {
-      disarm();
-      onError?.();
-      return;
-    }
-    video.src = result.url;
-    arm();
-    playVideo(video).catch(() => {
-      if (!live) return;
-      disarm();
-      (video.error ? onError : onBlocked)?.();
-    });
-  }, () => {
-    if (!live) return;
-    disarm();
-    onError?.();
-  });
 
   // Primero se quita el Blob URL del elemento; después se suelta la fuente,
-  // que aborta la descarga o revoca el URL si ya nadie lo usa.
+  // que aborta la descarga o revoca el URL si ya nadie lo usa (una vez).
   let leaseHeld = true;
-  return () => {
+  const stop = () => {
     live = false;
+    closeAutoStart();
     disarm();
     Object.entries(handlers).forEach(([type, handler]) => video.removeEventListener(type, handler));
     releaseVideo(video);
@@ -159,6 +167,48 @@ export function startInlineVideo(
       lease?.release?.();
     }
   };
+  // Plazo vencido (temporizador o comprobación): el mismo cierre, una vez.
+  function expire() {
+    if (!live) return;
+    stop();
+    onExpired?.();
+  }
+  if (deadlineAt != null) {
+    deadlineTimer = timers.setTimeout(() => {
+      deadlineTimer = null;
+      if (deadlineAt != null) expire();
+    }, Math.max(0, deadlineAt - now()));
+  }
+
+  Promise.resolve(lease?.ready).then((result) => {
+    if (!live) return;
+    if (result?.status !== 'verified' || !result.url) {
+      closeAutoStart();
+      disarm();
+      onError?.();
+      return;
+    }
+    if (autoStartExpired()) {
+      expire();
+      return;
+    }
+    video.src = result.url;
+    arm();
+    playVideo(video).catch(() => {
+      if (!live) return;
+      closeAutoStart();
+      disarm();
+      (video.error ? onError : onBlocked)?.();
+    });
+  }, () => {
+    if (!live) return;
+    closeAutoStart();
+    disarm();
+    onError?.();
+  });
+
+  stop.cancelAutoStart = closeAutoStart;
+  return stop;
 }
 
 // Video del modal: lo pidió el usuario, así que intenta reproducir con sonido.

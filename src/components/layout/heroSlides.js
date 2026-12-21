@@ -10,8 +10,10 @@ import { getProductTargetId } from '../../utils/navigation.js';
 // su video (`kind: 'paired'`, con controles); Speed lo reproduce sobre su
 // miniatura (`kind: 'inline'`). Pedido posterior: los tres arrancan
 // silenciados; el sonido lo activa el usuario. head-2027-verified-pop-video:
-// la portada es estática y un video sólo se monta (y se descarga y verifica)
-// cuando el usuario lo pide; ni la rotación ni entrar a la escena lo inician.
+// un video sólo se descarga y verifica al montarse, nunca en la carga
+// inicial. Pedido posterior: al entrar a una escena con video (rotación o
+// flecha), a la vista, se pide sólo ese video y arranca silenciado; si no
+// arranca en HERO_VIDEO_AUTOSTART_MS quedan la portada y su botón.
 const coello960 = new URL(
   '../../../assets/editorial/head-2027/2026-padel-coello-heroHeader-960.webp',
   import.meta.url
@@ -29,6 +31,10 @@ const speedPoster = new URL('../../../assets/editorial/head-2027/pop/speed-poste
 const speedVideo = new URL('../../../assets/editorial/head-2027/pop/speed-collection.mp4', import.meta.url).href;
 
 export const HERO_AUTOPLAY_INTERVAL_MS = 3000;
+
+// Plazo absoluto del arranque automático de un video (descarga, verificación
+// y play() incluidos): el progreso de la descarga no lo extiende.
+export const HERO_VIDEO_AUTOSTART_MS = 6000;
 
 // Póster vertical entero (contain), centrado sobre su paspartú.
 function popImage(src, width, height, alt, mat) {
@@ -126,11 +132,13 @@ export function getSlideHref(slide, validTargetIds) {
 // así la escena siguiente no se pide ni rota antes de que la intro se resuelva.
 // `videoKinds` dice, por escena, si tiene video: 'inline' (Speed, sobre su
 // miniatura), 'paired' (Coello y Balls, junto al póster) o null. Los dos
-// esperan el pedido del usuario y arrancan silenciados.
+// arrancan silenciados. `saveData` es el ahorro de datos del navegador: con
+// él, como con movimiento reducido, los videos esperan el pedido del usuario.
 export function createCarouselState({
   titles,
   reducedMotion = false,
   introActive = false,
+  saveData = false,
   videoKinds = []
 }) {
   return {
@@ -141,6 +149,7 @@ export function createCarouselState({
     // depende del movimiento reducido del sistema, la intro, la primera foto
     // y la pestaña visible; flechas, swipe, hover o foco no la detienen.
     reducedMotion,
+    saveData,
     inView: false,
     pageVisible: true,
     introActive,
@@ -152,11 +161,14 @@ export function createCarouselState({
     loaded: [0],
     videoKinds,
     // Video de la escena activa: `videoRequested` es una reproducción pedida
-    // por el usuario; `videoStatus` sale de los eventos reales del elemento,
+    // por el usuario; `videoAuto`, el único intento automático que se arma al
+    // entrar a la escena (nunca se rearma en la misma escena); `videoStatus`
+    // sale de los eventos reales del elemento,
     // `videoStarted` marca que ya hubo imagen, `videoSound` refleja el sonido
     // real del elemento (sólo lo enciende el usuario) y `videoSession`
     // identifica cada montaje para descartar eventos viejos.
     videoRequested: false,
+    videoAuto: false,
     videoStatus: 'idle',
     videoStarted: false,
     videoSound: false,
@@ -171,6 +183,7 @@ function withLoaded(loaded, index) {
 function resetVideo(state) {
   return {
     videoRequested: false,
+    videoAuto: false,
     videoStatus: 'idle',
     videoStarted: false,
     videoSound: false,
@@ -182,6 +195,20 @@ function activeVideoKind(state) {
   return state.videoKinds[state.index] ?? null;
 }
 
+// Entrar a una escena con video la arma para un único arranque automático
+// sólo si se la ve en ese momento: a la vista, con la pestaña visible, sin
+// intro, sin movimiento reducido y sin ahorro de datos.
+function canAutoStart(state, index) {
+  return (
+    state.videoKinds[index] != null &&
+    state.inView &&
+    state.pageVisible &&
+    !state.introActive &&
+    !state.reducedMotion &&
+    !state.saveData
+  );
+}
+
 // Cambiar de escena reemplaza su acción (soltando la espera por foco) y su
 // video. Sólo el cambio del usuario se anuncia; el automático es silencioso.
 function goTo(state, index, announce) {
@@ -189,6 +216,7 @@ function goTo(state, index, announce) {
   return {
     ...state,
     ...resetVideo(state),
+    videoAuto: canAutoStart(state, nextIndex),
     index: nextIndex,
     actionFocus: false,
     loaded: withLoaded(state.loaded, nextIndex),
@@ -202,8 +230,9 @@ function setFlag(state, key, value) {
   return state[key] === value ? state : { ...state, [key]: value };
 }
 
-// Salir de vista, ocultar la pestaña o pasar a movimiento reducido libera el
-// video de la escena y descarta el pedido. Un video ya terminado conserva su
+// Salir de vista, ocultar la pestaña o pasar a movimiento reducido (o a
+// ahorro de datos) libera el video de la escena y descarta el pedido o el
+// intento automático, que no se rearma. Un video ya terminado conserva su
 // estado para avanzar igual.
 function leaveVideo(state) {
   if (activeVideoKind(state) == null || state.videoStatus === 'ended') return state;
@@ -253,8 +282,13 @@ export function carouselReducer(state, action) {
       return setFlag(state, 'actionFocus', Boolean(action.value));
     case 'reduced-motion': {
       const next = setFlag(state, 'reducedMotion', Boolean(action.value));
-      // Sin pedido no hay video que liberar; un video pedido por el usuario sigue.
+      // Suelta el intento automático (pendiente o ya reproduciendo); un video
+      // pedido por el usuario sigue.
       return next !== state && next.reducedMotion && !next.videoRequested ? leaveVideo(next) : next;
+    }
+    case 'save-data': {
+      const next = setFlag(state, 'saveData', Boolean(action.value));
+      return next !== state && next.saveData && !next.videoRequested ? leaveVideo(next) : next;
     }
     case 'in-view': {
       const next = setFlag(state, 'inView', Boolean(action.value));
@@ -273,10 +307,14 @@ export function carouselReducer(state, action) {
       if (kind == null) return state;
       // En Coello y Balls el video reemplaza al botón que tenía el foco.
       const actionFocus = kind === 'paired' ? false : state.actionFocus;
+      const plan = getInlineVideoPlan(state);
+      // Arranque automático en curso: el pedido toma el mismo montaje y la
+      // misma descarga (sin plazo de 6 s; rige la vigilancia de siempre).
+      if (plan.autoPending) return { ...state, videoRequested: true, actionFocus };
       // Bloqueado o pausado: el mismo elemento reproduce dentro del gesto del
       // usuario. Terminado, con error o sin montar: un montaje nuevo arranca
       // desde el principio.
-      if (getInlineVideoPlan(state).mount && (state.videoStatus === 'blocked' || state.videoStatus === 'paused')) {
+      if (plan.mount && (state.videoStatus === 'blocked' || state.videoStatus === 'paused')) {
         return { ...state, videoRequested: true, videoStatus: 'idle', actionFocus };
       }
       return { ...state, ...resetVideo(state), videoRequested: true, actionFocus };
@@ -288,6 +326,21 @@ export function carouselReducer(state, action) {
     case 'video-ended':
     case 'video-stalled':
       return videoEvent(state, action);
+    case 'video-timeout':
+      // Vencido el plazo sin arrancar (el controlador ya soltó elemento y
+      // descarga): quedan la portada y su botón y la misma escena no se
+      // rearma. Vale para todo montaje automático de esta sesión, sea cual
+      // sea el último evento, para que la escena nunca quede colgada; nunca
+      // para uno tomado o pedido por el usuario, terminado o viejo.
+      if (
+        action.session !== state.videoSession ||
+        !state.videoAuto ||
+        state.videoRequested ||
+        !getInlineVideoPlan(state).mount
+      ) {
+        return state;
+      }
+      return { ...state, ...resetVideo(state) };
     case 'video-sound':
       // Sonido real del elemento montado (botón o controles nativos). No toca
       // el estado del video ni la sesión: nada se recarga ni avanza.
@@ -299,36 +352,42 @@ export function carouselReducer(state, action) {
 }
 
 // El video de la escena activa sólo se monta a la vista, con la pestaña
-// visible, sin intro y pedido por el usuario (head-2027-verified-pop-video:
-// sin pedido no hay descarga; arranca silenciado). Un
+// visible, sin intro y pedido por el usuario o por el intento automático al
+// entrar a la escena (sin montaje no hay descarga; arranca silenciado). Un
 // archivo con error o terminado se desmonta; bloqueado, pausado o trabado
-// queda montado para reanudar en el mismo elemento. `showPlay` ofrece
-// reproducir: «Reproducir video» de Speed (también pausado) o el botón del
-// hueco de Coello y Balls (pausados, quedan sus controles nativos).
-// `soundControl` muestra «Activar sonido»/«Silenciar video» con el video
-// montado, salvo bloqueado; `sound` es el sonido real de ese montaje.
+// queda montado para reanudar en el mismo elemento. `autoPending` es el
+// intento automático que todavía no arrancó: corre el plazo de 6 s y la
+// escena conserva su botón, sin sonido. `showPlay` ofrece reproducir:
+// «Reproducir video» de Speed (también pausado) o el botón del hueco de
+// Coello y Balls (pausados, quedan sus controles nativos). `soundControl`
+// muestra «Activar sonido»/«Silenciar video» con el video montado, salvo
+// bloqueado o pendiente; `sound` es el sonido real de ese montaje.
 export function getInlineVideoPlan(state) {
   const kind = activeVideoKind(state);
   const gatesOpen = kind != null && state.inView && state.pageVisible && !state.introActive;
-  const mount = gatesOpen && state.videoRequested && state.videoStatus !== 'ended' && state.videoStatus !== 'error';
+  const wanted = state.videoRequested || state.videoAuto;
+  const mount = gatesOpen && wanted && state.videoStatus !== 'ended' && state.videoStatus !== 'error';
   const blocked = mount && state.videoStatus === 'blocked';
+  const autoPending = mount && !state.videoRequested && state.videoStatus === 'idle';
   let showPlay = false;
-  if (kind === 'inline') showPlay = !mount || blocked || state.videoStatus === 'paused';
-  else if (kind === 'paired') showPlay = !mount || blocked;
+  if (kind === 'inline') showPlay = !mount || blocked || autoPending || state.videoStatus === 'paused';
+  else if (kind === 'paired') showPlay = !mount || blocked || autoPending;
   return {
     kind,
     mount,
+    autoPending,
     started: mount && state.videoStarted,
     showPlay,
-    soundControl: mount && !blocked,
+    soundControl: mount && !blocked && !autoPending,
     sound: mount && state.videoSound,
     session: state.videoSession
   };
 }
 
 // Un video montado que arranca ('idle') o se reproduce retiene su escena: no
-// hay corte a los 3 s. El arranque está acotado por la vigilancia del
-// controlador (heroPromoMedia.js), que lo da por trabado sin datos.
+// hay corte a los 3 s. El arranque pedido está acotado por la vigilancia del
+// controlador (heroPromoMedia.js), que lo da por trabado sin datos; el
+// automático, además, por HERO_VIDEO_AUTOSTART_MS.
 const HOLDING_STATUSES = new Set(['idle', 'playing']);
 
 // La rotación corre siempre (cada 3 s) con la primera foto lista, la pestaña

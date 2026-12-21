@@ -8,7 +8,10 @@
 // escena; el sonido es una elección del usuario para ese montaje.
 // head-2027-verified-pop-video T1 (S2, S5): la portada vuelve a ser estática;
 // un video sólo se monta (y se descarga y verifica) cuando el usuario lo pide,
-// nunca por la rotación ni al entrar a la escena. Prueba los
+// nunca por la rotación ni al entrar a la escena. Pedido posterior: al entrar
+// a una escena con video a la vista se pide sólo ese video y arranca
+// silenciado, con un plazo absoluto de 6 s; sin arranque quedan la portada y
+// su botón, y la misma escena no se rearma. Prueba los
 // contratos observables de los módulos puros que usan Hero.jsx e
 // ImpactFrameIntro.jsx, con reloj y DOM falsos.
 import test from 'node:test';
@@ -92,13 +95,30 @@ function createClock() {
   };
 }
 
-// Espejo del efecto de Hero.jsx: un único timeout por [delay, index] y
-// precarga de la escena siguiente sólo mientras la rotación está habilitada.
+// Espejo de los efectos de Hero.jsx: un único timeout por [delay, index] y
+// precarga de la escena siguiente sólo mientras la rotación está habilitada;
+// y el plazo absoluto del arranque automático, uno por [autoPending, session].
 function createCarouselHarness(state, clock) {
   let current = state;
   let cleanup = null;
   let deps = null;
+  let deadline = null;
+  let deadlineDeps = null;
+  const syncDeadline = () => {
+    const { autoPending, session } = getInlineVideoPlan(current);
+    if (deadlineDeps && deadlineDeps[0] === autoPending && deadlineDeps[1] === session) return;
+    if (deadline) deadline();
+    deadlineDeps = [autoPending, session];
+    deadline = autoPending
+      ? scheduleAutoplay(
+        heroSlidesModule.HERO_VIDEO_AUTOSTART_MS,
+        () => dispatch({ type: 'video-timeout', session }),
+        clock
+      ) || null
+      : null;
+  };
   const sync = () => {
+    syncDeadline();
     const delay = getAutoplayDelay(current);
     if (deps && deps[0] === delay && deps[1] === current.index) return;
     if (cleanup) cleanup();
@@ -141,9 +161,24 @@ function atScene(index, options) {
   return state;
 }
 
+// La escena después de su intento automático vencido: póster y botón,
+// sin video montado (el punto de partida de un pedido manual).
+function idleAt(index, options) {
+  const state = atScene(index, options);
+  const { autoPending, session } = getInlineVideoPlan(state);
+  return autoPending ? carouselReducer(state, { type: 'video-timeout', session }) : state;
+}
+
 // Pide el video de la escena (botón del hueco o «Reproducir video»).
 function requestedAt(index, options) {
-  return carouselReducer(atScene(index, options), { type: 'video-request' });
+  return carouselReducer(idleAt(index, options), { type: 'video-request' });
+}
+
+// Una escena nueva sólo intenta su propio arranque automático, si tiene video.
+function assertOnlyOwnAutoStart(state, message) {
+  const plan = getInlineVideoPlan(state);
+  const hasVideo = heroSlides[state.index].video != null;
+  assert.deepEqual([plan.mount, plan.autoPending, state.videoRequested], [hasVideo, hasVideo, false], message);
 }
 
 // ---------------------------------------------------------------- slides
@@ -356,20 +391,28 @@ test('autoplay: avanza cada 3 s (2999 ms todavía no), envuelve y deja un solo t
   assert.equal(carousel.state.announcement, '', 'el avance automático es silencioso');
 });
 
-test('portada estática: la rotación recorre las cinco escenas cada 3 s sin montar ni pedir ningún video', () => {
+test('rotación: las escenas sin video duran 3 s; una con video espera a lo sumo 6 s su arranque y, sin arranque, 3 s más', () => {
   const clock = createClock();
   const carousel = createCarouselHarness(readyCarousel(), clock);
   const visited = [];
   for (let step = 0; step < heroSlides.length * 2; step += 1) {
     const { index } = carousel.state;
     const kind = heroSlides[index].video?.kind ?? null;
-    const plan = getInlineVideoPlan(carousel.state);
+    let plan = getInlineVideoPlan(carousel.state);
     assert.deepEqual(
-      [plan.kind, plan.mount, plan.showPlay, plan.soundControl, plan.sound],
-      [kind, false, kind != null, false, false],
-      `escena ${index + 1}: póster y, si hay video, sólo su botón de reproducción`
+      [plan.kind, plan.mount, plan.autoPending, plan.showPlay, plan.soundControl, plan.sound],
+      [kind, kind != null, kind != null, kind != null, false, false],
+      `escena ${index + 1}: póster y, si hay video, su botón mientras se pide solo`
     );
-    assert.equal(getAutoplayDelay(carousel.state), 3000, 'el temporizador nunca arranca un video');
+    if (kind != null) {
+      assert.equal(getAutoplayDelay(carousel.state), null, 'espera el arranque');
+      clock.advance(5999);
+      assert.equal(carousel.state.index, index);
+      clock.advance(1);
+      plan = getInlineVideoPlan(carousel.state);
+      assert.deepEqual([plan.mount, plan.showPlay], [false, true], `escena ${index + 1}: sin arranque quedan póster y botón`);
+    }
+    assert.equal(getAutoplayDelay(carousel.state), 3000);
     clock.advance(2999);
     assert.equal(carousel.state.index, index);
     clock.advance(1);
@@ -383,8 +426,8 @@ test('portada estática: la rotación recorre las cinco escenas cada 3 s sin mon
 test('a pedido: Coello, Balls y Speed montan su video sin sonido y retienen su escena hasta el fin real', () => {
   for (const index of [COELLO_COLLECTION_INDEX, BALLS_INDEX, SPEED_INDEX]) {
     const clock = createClock();
-    const carousel = createCarouselHarness(atScene(index), clock);
-    assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'sin pedido no hay video');
+    const carousel = createCarouselHarness(idleAt(index), clock);
+    assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'tras el intento automático, sin pedido no hay video');
     carousel.dispatch({ type: 'video-request' });
     const plan = getInlineVideoPlan(carousel.state);
     assert.deepEqual([plan.mount, plan.started, plan.showPlay, plan.sound], [true, false, false, false], `escena ${index + 1}: sin sonido`);
@@ -399,7 +442,7 @@ test('a pedido: Coello, Balls y Speed montan su video sin sonido y retienen su e
     clock.advance(0);
     assert.equal(carousel.state.index, (index + 1) % heroSlides.length, 'pasa a la escena siguiente');
     assert.equal(carousel.state.announcement, '', 'en silencio');
-    assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'la escena siguiente no arranca sola');
+    assertOnlyOwnAutoStart(carousel.state, 'la escena siguiente sólo intenta su propio arranque');
   }
 });
 
@@ -454,7 +497,9 @@ test('S2: hover, foco, menú o cualquier otra señal de la página no detienen l
   assert.equal(carousel.state.index, 0);
   clock.advance(1);
   assert.equal(carousel.state.index, 1, 'el temporizador en curso no se reinició');
-  // Coello Collection sin pedido dura como una estática.
+  // Coello Collection espera a lo sumo 6 s su arranque y después dura 3 s.
+  clock.advance(6000);
+  assert.equal(getInlineVideoPlan(carousel.state).mount, false);
   clock.advance(3000);
   assert.equal(carousel.state.index, 2);
   clock.advance(3000);
@@ -609,13 +654,13 @@ test('un cambio a movimiento reducido detiene la rotación sin cortar un video p
 
 test('Coello y Balls: al entrar muestran su botón de reproducción; el pedido monta el video sin sonido sólo a la vista, con la pestaña visible y sin intro', () => {
   for (const index of [COELLO_COLLECTION_INDEX, BALLS_INDEX]) {
-    const idle = getInlineVideoPlan(atScene(index));
+    const idle = getInlineVideoPlan(idleAt(index));
     assert.deepEqual(
       [idle.kind, idle.mount, idle.showPlay, idle.sound, idle.soundControl],
       ['paired', false, true, false, false],
       `escena ${index + 1}: sin pedido, sólo «Ver campaña»/«Ver video»`
     );
-    assert.equal(getAutoplayDelay(atScene(index)), 3000);
+    assert.equal(getAutoplayDelay(idleAt(index)), 3000);
     const base = requestedAt(index);
     const plan = getInlineVideoPlan(base);
     assert.deepEqual(
@@ -660,7 +705,7 @@ test('Coello y Balls: reproduciendo, la escena espera hasta el fin real y entonc
     clock.advance(0);
     assert.equal(carousel.state.index, index + 1, 'al terminar pasa a la escena siguiente');
     assert.equal(carousel.state.announcement, '');
-    assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'la escena siguiente no arranca sola');
+    assertOnlyOwnAutoStart(carousel.state, 'la escena siguiente sólo intenta su propio arranque');
   }
 });
 
@@ -765,7 +810,7 @@ test('Coello y Balls: la flecha deja el video al instante; eventos del video dej
 // --------------------------------------------------------------- Speed
 
 test('Speed: sin pedido muestra su miniatura y «Reproducir video»; el pedido se monta sólo con su escena activa, a la vista, pestaña visible y sin intro', () => {
-  const idle = getInlineVideoPlan(atScene(SPEED_INDEX));
+  const idle = getInlineVideoPlan(idleAt(SPEED_INDEX));
   assert.deepEqual({ mount: idle.mount, showPlay: idle.showPlay }, { mount: false, showPlay: true });
   const base = requestedAt(SPEED_INDEX);
   assert.deepEqual(
@@ -958,6 +1003,246 @@ test('Speed: pestaña oculta o fuera de vista liberan; al volver, montaje nuevo 
       assert.equal(carouselReducer(state, { type, session: old }), state, `${type} de la sesión vieja se ignora`);
     }
   }
+});
+
+// --------------------------------------------- arranque automático (6 s)
+// head-2027-verified-pop-video, pedido posterior: al entrar a una escena con
+// video, ese video (sólo ese MP4) se pide solo y silenciado; el carrusel
+// espera a lo sumo 6 s a que arranque, y si no, quedan la portada y su botón.
+
+function autoPlan(state) {
+  const plan = getInlineVideoPlan(state);
+  return [plan.mount, plan.autoPending, plan.showPlay, plan.soundControl, plan.sound];
+}
+
+test('arranque automático: al entrar a una escena con video (rotación o flecha) se pide sólo ese video, silenciado, con la portada y su botón a la vista', () => {
+  assert.equal(heroSlidesModule.HERO_VIDEO_AUTOSTART_MS, 6000);
+  const clock = createClock();
+  const carousel = createCarouselHarness(readyCarousel(), clock);
+  assert.deepEqual(autoPlan(carousel.state), [false, false, false, false, false], 'la carga inicial no pide ningún MP4');
+  clock.advance(3000);
+  assert.equal(carousel.state.index, COELLO_COLLECTION_INDEX);
+  let plan = getInlineVideoPlan(carousel.state);
+  assert.deepEqual(
+    [plan.kind, plan.mount, plan.autoPending, plan.showPlay, plan.soundControl, plan.sound, plan.started],
+    ['paired', true, true, true, false, false, false],
+    'pedido solo: el botón queda sobre el hueco hasta que de verdad arranque'
+  );
+  assert.equal(carousel.state.videoRequested, false, 'no es un pedido del usuario');
+  assert.equal(getAutoplayDelay(carousel.state), null, 'la escena espera el arranque');
+  carousel.dispatch({ type: 'video-playing', session: plan.session });
+  plan = getInlineVideoPlan(carousel.state);
+  assert.deepEqual(
+    [plan.mount, plan.autoPending, plan.showPlay, plan.soundControl, plan.sound, plan.started],
+    [true, false, false, true, false, true],
+    'arrancó silenciado: el video reemplaza al botón y aparece «Activar sonido»'
+  );
+  clock.advance(60_000);
+  assert.equal(carousel.state.index, COELLO_COLLECTION_INDEX, 'reproduciendo: la escena espera su fin real');
+  carousel.dispatch({ type: 'video-ended', session: plan.session });
+  clock.advance(0);
+  assert.equal(carousel.state.index, 2);
+  assert.deepEqual(autoPlan(carousel.state), [false, false, false, false, false], 'Extreme no tiene video');
+  clock.advance(3000);
+  assert.equal(carousel.state.index, BALLS_INDEX);
+  assert.deepEqual(autoPlan(carousel.state), [true, true, true, false, false], 'Balls también se pide solo');
+  const balls = getInlineVideoPlan(carousel.state).session;
+  carousel.dispatch({ type: 'next', source: 'user' });
+  assert.equal(carousel.state.index, SPEED_INDEX);
+  plan = getInlineVideoPlan(carousel.state);
+  assert.deepEqual([plan.kind, ...autoPlan(carousel.state)], ['inline', true, true, true, false, false], 'la flecha a Speed también: «Reproducir video» sigue');
+  assert.notEqual(plan.session, balls, 'el video de Balls se soltó al cambiar de escena');
+  assert.equal(getInlineVideoPlan({ ...carousel.state, index: 0 }).mount, false, 'sólo la escena activa monta');
+});
+
+test('arranque automático: plazo absoluto de 6 s; si no arranca, se suelta el video, quedan póster y botón, la escena vuelve a 3 s y no se rearma', () => {
+  for (const index of [COELLO_COLLECTION_INDEX, BALLS_INDEX, SPEED_INDEX]) {
+    const clock = createClock();
+    const carousel = createCarouselHarness(atScene(index), clock);
+    const { session } = getInlineVideoPlan(carousel.state);
+    assert.deepEqual(autoPlan(carousel.state), [true, true, true, false, false], `escena ${index + 1}`);
+    assert.equal(clock.pending, 1, 'sólo el plazo del arranque: la rotación espera');
+    // Un aviso de sonido o un evento de otro montaje no extienden el plazo.
+    clock.advance(3000);
+    carousel.dispatch({ type: 'video-sound', session, value: false });
+    carousel.dispatch({ type: 'video-playing', session: session - 1 });
+    clock.advance(2999);
+    assert.equal(getInlineVideoPlan(carousel.state).mount, true, `escena ${index + 1}: 5999 ms todavía espera`);
+    assert.equal(carousel.state.index, index);
+    clock.advance(1);
+    const after = getInlineVideoPlan(carousel.state);
+    assert.deepEqual(
+      [after.mount, after.autoPending, after.showPlay, after.soundControl, after.sound],
+      [false, false, true, false, false],
+      `escena ${index + 1}: a los 6 s se desmonta (descarga cancelada) y queda el botón`
+    );
+    assert.notEqual(after.session, session, 'el montaje viejo se liberó');
+    assert.equal(carousel.state.index, index, 'la portada se conserva');
+    assert.equal(carousel.state.announcement, '');
+    for (const type of ['video-playing', 'video-timeout', 'video-ended']) {
+      assert.equal(carouselReducer(carousel.state, { type, session }), carousel.state, `${type} tardío se ignora`);
+    }
+    for (const [action, back] of [
+      [{ type: 'in-view', value: false }, { type: 'in-view', value: true }],
+      [{ type: 'page-visible', value: false }, { type: 'page-visible', value: true }],
+      [{ type: 'reduced-motion', value: true }, { type: 'reduced-motion', value: false }],
+      [{ type: 'save-data', value: true }, { type: 'save-data', value: false }]
+    ]) {
+      carousel.dispatch(action);
+      carousel.dispatch(back);
+      assert.deepEqual(autoPlan(carousel.state), [false, false, true, false, false], `${action.type}: no se rearma en la misma escena`);
+    }
+    assert.equal(getAutoplayDelay(carousel.state), 3000);
+    clock.advance(2999);
+    assert.equal(carousel.state.index, index);
+    clock.advance(1);
+    assert.equal(carousel.state.index, (index + 1) % heroSlides.length, 'sin rotación colgada');
+  }
+});
+
+test('arranque automático: tocar el botón mientras se pide toma el mismo montaje y la misma descarga, sin plazo de 6 s', () => {
+  for (const index of [COELLO_COLLECTION_INDEX, SPEED_INDEX]) {
+    const clock = createClock();
+    const carousel = createCarouselHarness(atScene(index), clock);
+    const { session } = getInlineVideoPlan(carousel.state);
+    clock.advance(4000);
+    carousel.dispatch({ type: 'video-request' });
+    const plan = getInlineVideoPlan(carousel.state);
+    assert.deepEqual(
+      [plan.mount, plan.session, plan.autoPending, plan.showPlay, plan.soundControl, plan.sound],
+      [true, session, false, false, true, false],
+      `escena ${index + 1}: sin remontar ni volver a pedir`
+    );
+    assert.equal(carousel.state.videoRequested, true, 'ahora es un pedido del usuario');
+    assert.equal(clock.pending, 0, 'el plazo automático se canceló; rige la vigilancia manual');
+    clock.advance(60_000);
+    assert.deepEqual([carousel.state.index, getInlineVideoPlan(carousel.state).mount], [index, true]);
+  }
+});
+
+test('arranque automático: cambiar de escena, salir de vista u ocultar la pestaña lo cancela; al volver no se rearma, una escena nueva sí lo intenta', () => {
+  for (const [leave, back] of [
+    [{ type: 'in-view', value: false }, { type: 'in-view', value: true }],
+    [{ type: 'page-visible', value: false }, { type: 'page-visible', value: true }]
+  ]) {
+    const clock = createClock();
+    const carousel = createCarouselHarness(atScene(COELLO_COLLECTION_INDEX), clock);
+    const { session } = getInlineVideoPlan(carousel.state);
+    carousel.dispatch(leave);
+    assert.equal(getInlineVideoPlan(carousel.state).mount, false, `${leave.type}: descarga cancelada en el acto`);
+    carousel.dispatch(back);
+    assert.deepEqual(autoPlan(carousel.state), [false, false, true, false, false], `${leave.type}: al volver, póster y botón`);
+    assert.notEqual(getInlineVideoPlan(carousel.state).session, session);
+    carousel.dispatch({ type: 'next', source: 'user' });
+    carousel.dispatch({ type: 'next', source: 'user' });
+    assert.equal(carousel.state.index, BALLS_INDEX);
+    assert.deepEqual(autoPlan(carousel.state), [true, true, true, false, false], 'una escena nueva vuelve a intentarlo');
+  }
+
+  // Rotación fuera de vista: entrar a la escena sin verla no pide nada, ni
+  // siquiera al volver a la vista.
+  const clock = createClock();
+  const hidden = createCarouselHarness(readyCarousel(), clock);
+  hidden.dispatch({ type: 'in-view', value: false });
+  clock.advance(3000);
+  assert.equal(hidden.state.index, COELLO_COLLECTION_INDEX);
+  hidden.dispatch({ type: 'in-view', value: true });
+  assert.deepEqual(autoPlan(hidden.state), [false, false, true, false, false]);
+
+  // Cambiar de escena durante el arranque lo suelta; un evento viejo no mueve la nueva.
+  const moving = createCarouselHarness(atScene(SPEED_INDEX), createClock());
+  const old = getInlineVideoPlan(moving.state).session;
+  moving.dispatch({ type: 'next', source: 'user' });
+  assert.deepEqual(autoPlan(moving.state), [false, false, false, false, false]);
+  assert.equal(carouselReducer(moving.state, { type: 'video-timeout', session: old }), moving.state);
+});
+
+test('arranque automático: con movimiento reducido o ahorro de datos queda manual; un cambio durante el arranque o la reproducción lo suelta', () => {
+  assert.equal(createCarouselState({ titles: ['a'] }).saveData, false);
+  assert.equal(createCarouselState({ titles: ['a'], saveData: true }).saveData, true);
+  for (const flag of ['reducedMotion', 'saveData']) {
+    let state = readyCarousel({ [flag]: true });
+    state = carouselReducer(state, { type: 'next', source: 'user' });
+    assert.deepEqual(autoPlan(state), [false, false, true, false, false], `${flag}: al entrar, sólo el botón`);
+    state = carouselReducer(state, { type: 'video-request' });
+    assert.deepEqual(autoPlan(state), [true, false, false, true, false], `${flag}: el pedido manual sigue igual`);
+  }
+  for (const type of ['reduced-motion', 'save-data']) {
+    const pending = createCarouselHarness(atScene(BALLS_INDEX), createClock());
+    pending.dispatch({ type, value: true });
+    assert.deepEqual(autoPlan(pending.state), [false, false, true, false, false], `${type}: suelta el arranque pendiente`);
+    pending.dispatch({ type, value: false });
+    assert.equal(getInlineVideoPlan(pending.state).mount, false, `${type}: no se rearma`);
+
+    const playing = createCarouselHarness(atScene(SPEED_INDEX), createClock());
+    playing.dispatch({ type: 'video-playing', session: getInlineVideoPlan(playing.state).session });
+    playing.dispatch({ type, value: true });
+    assert.equal(getInlineVideoPlan(playing.state).mount, false, `${type}: un video que arrancó solo se suelta`);
+
+    const requested = createCarouselHarness(requestedAt(SPEED_INDEX), createClock());
+    const { session } = getInlineVideoPlan(requested.state);
+    requested.dispatch({ type: 'video-playing', session });
+    requested.dispatch({ type, value: true });
+    assert.deepEqual([getInlineVideoPlan(requested.state).mount, getInlineVideoPlan(requested.state).session], [true, session], `${type}: el pedido del usuario sigue`);
+  }
+  const intro = carouselReducer(readyCarousel({ introActive: true }), { type: 'next', source: 'user' });
+  assert.equal(getInlineVideoPlan(carouselReducer(intro, { type: 'intro', value: false })).mount, false, 'durante la intro no se arma');
+});
+
+test('arranque automático: el vencimiento del controlador siempre suelta un montaje automático de su sesión; nunca uno pedido, terminado o viejo', () => {
+  for (const status of ['video-playing', 'video-paused', 'video-stalled', 'video-blocked']) {
+    let state = atScene(BALLS_INDEX);
+    const { session } = getInlineVideoPlan(state);
+    state = carouselReducer(state, { type: status, session });
+    state = carouselReducer(state, { type: 'video-timeout', session });
+    assert.deepEqual(autoPlan(state), [false, false, true, false, false], `${status}: queda la portada con su botón, sin colgar la escena`);
+    assert.notEqual(getInlineVideoPlan(state).session, session);
+  }
+  const requested = carouselReducer(atScene(SPEED_INDEX), { type: 'video-request' });
+  assert.equal(carouselReducer(requested, { type: 'video-timeout', session: requested.videoSession }), requested, 'tomado a mano');
+  let ended = atScene(SPEED_INDEX);
+  ended = carouselReducer(ended, { type: 'video-playing', session: ended.videoSession });
+  ended = carouselReducer(ended, { type: 'video-ended', session: ended.videoSession });
+  assert.equal(carouselReducer(ended, { type: 'video-timeout', session: ended.videoSession }), ended, 'terminado');
+  const manual = requestedAt(SPEED_INDEX);
+  assert.equal(carouselReducer(manual, { type: 'video-timeout', session: manual.videoSession }), manual, 'pedido manual');
+});
+
+test('arranque automático bloqueado por el navegador: queda el mismo elemento con su botón, sin plazo ni rearmado; el toque reproduce ahí', () => {
+  const clock = createClock();
+  const carousel = createCarouselHarness(atScene(BALLS_INDEX), clock);
+  const { session } = getInlineVideoPlan(carousel.state);
+  carousel.dispatch({ type: 'video-blocked', session });
+  let plan = getInlineVideoPlan(carousel.state);
+  assert.deepEqual([plan.mount, plan.autoPending, plan.showPlay, plan.soundControl, plan.session], [true, false, true, false, session]);
+  assert.equal(getAutoplayDelay(carousel.state), 3000, 'la escena vuelve a 3 s');
+  assert.equal(clock.pending, 1, 'sin plazo automático: sólo la rotación');
+  clock.advance(2000);
+  carousel.dispatch({ type: 'video-request' });
+  plan = getInlineVideoPlan(carousel.state);
+  assert.deepEqual([plan.mount, plan.showPlay, plan.soundControl, plan.session], [true, false, true, session], 'mismo elemento, dentro del gesto');
+});
+
+test('arranque automático: tras el plazo o un error, el botón reproduce con la política manual de siempre', () => {
+  const clock = createClock();
+  const carousel = createCarouselHarness(atScene(SPEED_INDEX), clock);
+  const first = getInlineVideoPlan(carousel.state).session;
+  clock.advance(6000);
+  assert.equal(getInlineVideoPlan(carousel.state).mount, false);
+  carousel.dispatch({ type: 'video-request' });
+  const plan = getInlineVideoPlan(carousel.state);
+  assert.deepEqual([plan.mount, plan.autoPending, plan.showPlay, plan.sound], [true, false, false, false]);
+  assert.notEqual(plan.session, first, 'un montaje nuevo vuelve a descargar y verificar');
+  clock.advance(60_000);
+  assert.deepEqual([carousel.state.index, getInlineVideoPlan(carousel.state).mount], [SPEED_INDEX, true], 'sin corte a los 6 s');
+
+  const failing = createCarouselHarness(atScene(COELLO_COLLECTION_INDEX), createClock());
+  const failed = getInlineVideoPlan(failing.state).session;
+  failing.dispatch({ type: 'video-error', session: failed });
+  assert.deepEqual(autoPlan(failing.state), [false, false, true, false, false], 'error: queda la portada con su botón');
+  failing.dispatch({ type: 'video-request' });
+  assert.equal(getInlineVideoPlan(failing.state).mount, true);
+  assert.notEqual(getInlineVideoPlan(failing.state).session, failed);
 });
 
 // ------------------------------------------------- foco en la acción
@@ -1495,6 +1780,28 @@ test('Hero integra la portada real: section #inicio, navegación T6 y sin HTML c
   assert.match(source, /aria-live="polite"/);
   assert.doesNotMatch(source, /dangerouslySetInnerHTML|data:image|https?:\/\//);
   assert.doesNotMatch(source, /['"]smooth['"]/);
+});
+
+test('Hero: plazo absoluto de 6 s del arranque automático en el controlador del video y ahorro de datos del navegador, con su listener soltado al desmontar', async () => {
+  const hero = (await readFile(path.join(repoRoot, 'src/components/layout/Hero.jsx'), 'utf8')).replace(/\r\n/g, '\n');
+  assert.match(hero, /HERO_VIDEO_AUTOSTART_MS,/, 'importa el plazo de heroSlides.js');
+  assert.doesNotMatch(hero, /scheduleAutoplay\(HERO_VIDEO_AUTOSTART_MS/, 'un único plazo: el del controlador, no un segundo temporizador');
+  const effect = hero.slice(hero.indexOf('useLayoutEffect(() => {'), hero.indexOf('useEffect(() => {\n    const section'));
+  assert.match(effect, /autoStartMs: videoPlan\.autoPending \? HERO_VIDEO_AUTOSTART_MS : null/, 'plazo sólo para un montaje automático');
+  assert.match(effect, /onExpired: \(\) => dispatch\(\{ type: 'video-timeout', session \}\)/, 'vencido: el mismo cierre que suelta el montaje');
+  assert.match(effect, /inlineControlRef\.current = control;/);
+  assert.match(effect, /inlineControlRef\.current = null;\s*control\(\);/);
+  const play = hero.slice(hero.indexOf('const playInline'), hero.indexOf('const toggleSound'));
+  assert.ok(
+    play.indexOf('inlineControlRef.current?.cancelAutoStart()') !== -1 &&
+      play.indexOf('inlineControlRef.current?.cancelAutoStart()') < play.indexOf("dispatch({ type: 'video-request' })"),
+    'el toque cancela el plazo dentro del gesto, antes del pedido'
+  );
+  assert.match(hero, /saveData: readSaveData\(\)/, 'estado inicial del ahorro de datos');
+  assert.match(hero, /navigator\.connection\?\.saveData === true/);
+  assert.match(hero, /connection\?\.addEventListener\?\.\('change', onConnection\)/);
+  assert.match(hero, /connection\?\.removeEventListener\?\.\('change', onConnection\)/);
+  assert.match(hero, /dispatch\(\{ type: 'save-data', value: readSaveData\(\) \}\)/);
 });
 
 test('portada S2: sin pausa global, sin anuncio de pausa ni hover; sin «Repetir intro»; la intro conserva Saltar/Escape', async () => {
