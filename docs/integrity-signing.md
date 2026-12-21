@@ -126,9 +126,11 @@ Un resultado inválido termina con código distinto de cero y distingue:
 - hash incorrecto.
 
 La firma pública usa Base64 estándar como codificación de transporte. El
-verificador exige sintaxis y padding canónicos, prohíbe espacios internos y
-confirma que el resultado tenga exactamente 64 bytes, longitud de una firma
-Ed25519.
+firmador escribe `integrity-manifest.sig` con exactamente esos 88 caracteres,
+sin salto de línea final. El verificador exige sintaxis y padding canónicos,
+prohíbe espacios internos y confirma que el resultado tenga exactamente 64
+bytes, longitud de una firma Ed25519. La CLI tolera espacios en los extremos
+de firmas legacy; el navegador no los admite.
 
 El navegador realiza la misma comprobación de manera silenciosa y no
 bloqueante. Expone uno de estos estados en `data-integrity-status` del nodo

@@ -27,6 +27,8 @@ import {
   createTransactionalSignedPublication,
   loadAndVerifyPublication
 } from '../../scripts/integrity/releaseOperations.mjs';
+import { companyConfig } from '../../src/config/company.js';
+import { verifyPublishedIntegrity } from '../../src/security/integrityVerifier.js';
 
 async function createFixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'realstep-integrity-'));
@@ -85,6 +87,44 @@ test('firma válida verifica identidad, licencia y archivos', async (t) => {
   assert.equal(result.projectId, 'realstep-head-catalog');
   assert.equal(result.softwareId, 'santiago-lareu-catalog-engine');
   assert.equal(result.licenseId, 'SLCE-LIC-2026-0001');
+});
+
+function createPublicationFetch(publicationRoot) {
+  return async (url) => {
+    const relativePath = decodeURIComponent(new URL(url).pathname).slice(1);
+    try {
+      return new Response(
+        await fs.readFile(path.join(publicationRoot, ...relativePath.split('/'))),
+        { status: 200 }
+      );
+    } catch (error) {
+      if (error.code === 'ENOENT') return new Response(null, { status: 404 });
+      throw error;
+    }
+  };
+}
+
+function verifyPublicationInBrowser(publicationRoot) {
+  return verifyPublishedIntegrity(companyConfig, {
+    fetchImpl: createPublicationFetch(publicationRoot),
+    baseUrl: new URL('https://catalog.example/')
+  });
+}
+
+test('la firma escrita es Base64 canónico sin terminador y verifica en CLI y navegador', async (t) => {
+  const fixture = await createFixture(t);
+  const signatureBytes = await fs.readFile(fixture.signaturePath);
+  assert.equal(signatureBytes.length, 88);
+  assert.match(signatureBytes.toString('utf8'), /^[A-Za-z0-9+/]{86}==$/);
+  assert.equal((await loadAndVerifyPublication(fixture)).verified, true);
+  assert.equal(await verifyPublicationInBrowser(fixture.publicationRoot), 'verified');
+});
+
+test('firma legacy con LF final conserva el comportamiento de CLI y navegador', async (t) => {
+  const fixture = await createFixture(t);
+  await fs.appendFile(fixture.signaturePath, '\n');
+  assert.equal((await loadAndVerifyPublication(fixture)).verified, true);
+  assert.equal(await verifyPublicationInBrowser(fixture.publicationRoot), 'invalid');
 });
 
 test('catálogo alterado invalida el hash', async (t) => {

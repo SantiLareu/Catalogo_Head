@@ -94,7 +94,7 @@ export async function writeSignature({
   signaturePath
 }) {
   const signature = signManifest(manifest, privateKeyPem);
-  await fs.writeFile(signaturePath, signature + '\n', 'utf8');
+  await fs.writeFile(signaturePath, signature, 'utf8');
   return signature;
 }
 
