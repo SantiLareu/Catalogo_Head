@@ -239,3 +239,270 @@ test('performance-flow.css: contraste AA en las superficies nuevas (placa de cab
   assert.match(rule(css, '.performance-flow-toggle:focus-visible'), /outline:2px solid var\(--a\)/);
   assert.ok(contrast('#ff3028', '#0b0b0b') >= 3, 'foco visible');
 });
+
+// R3-002 / R4-002: montaje real con React DOM sobre un DOM mínimo de prueba. El
+// componente se transpila en memoria (Vite/Oxc) a un directorio temporal; el
+// import() del motor se sustituye por un contador para observar si se pide Motion.
+const flowHarness = (async () => {
+  const { transformWithOxc } = await import(pathToFileURL(path.join(repoRoot, 'node_modules/vite/dist/node/index.js')).href);
+  const { createRequire } = await import('node:module');
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const os = await import('node:os');
+  const require = createRequire(path.join(repoRoot, 'package.json'));
+  const source = await read('src/components/catalog/PerformanceFlowBackground.jsx');
+  const { code } = await transformWithOxc(source, 'PerformanceFlowBackground.jsx', { jsx: { runtime: 'automatic' } });
+  const dynamicImports = code.match(/import\("\.\/PerformanceFlowMotion\.jsx"\)/g) || [];
+  assert.equal(dynamicImports.length, 1, 'un solo import() del motor');
+  const runnable = code
+    .replace(/import "\.\.\/\.\.\/styles\/performance-flow\.css";/, '')
+    .replace(/from "react\/jsx-runtime"/, `from ${JSON.stringify(pathToFileURL(require.resolve('react/jsx-runtime')).href)}`)
+    .replace(/from "react"/, `from ${JSON.stringify(pathToFileURL(require.resolve('react')).href)}`)
+    .replace(/import\("\.\/PerformanceFlowMotion\.jsx"\)/, 'globalThis.__flowImport("./PerformanceFlowMotion.jsx")');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'realstep-flow-mount-'));
+  try {
+    const file = path.join(dir, 'PerformanceFlowBackground.mjs');
+    await writeFile(file, runnable);
+    const component = (await import(pathToFileURL(file).href)).default;
+    const React = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    return { component, React, createRoot };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+})();
+
+class FakeNode {
+  constructor(nodeType, nodeName, ownerDocument) {
+    Object.assign(this, { nodeType, nodeName, tagName: nodeName, ownerDocument, childNodes: [], parentNode: null, attributes: new Map(), style: {}, listeners: [], namespaceURI: 'http://www.w3.org/1999/xhtml' });
+  }
+  get firstChild() { return this.childNodes[0] ?? null; }
+  get lastChild() { return this.childNodes.at(-1) ?? null; }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const siblings = this.parentNode.childNodes;
+    return siblings[siblings.indexOf(this) + 1] ?? null;
+  }
+  appendChild(child) { return this.insertBefore(child, null); }
+  insertBefore(child, ref) {
+    if (child.parentNode) child.parentNode.removeChild(child);
+    const index = ref ? this.childNodes.indexOf(ref) : this.childNodes.length;
+    this.childNodes.splice(index, 0, child);
+    child.parentNode = this;
+    return child;
+  }
+  removeChild(child) {
+    this.childNodes.splice(this.childNodes.indexOf(child), 1);
+    child.parentNode = null;
+    return child;
+  }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
+  hasAttribute(name) { return this.attributes.has(name); }
+  removeAttribute(name) { this.attributes.delete(name); }
+  addEventListener(type, listener) { this.listeners.push({ type, listener }); }
+  removeEventListener(type, listener) { this.listeners = this.listeners.filter((entry) => entry.type !== type || entry.listener !== listener); }
+  get textContent() { return this.nodeType === 3 ? this.nodeValue : this.childNodes.map((child) => child.textContent).join(''); }
+  set textContent(text) {
+    for (const child of this.childNodes) child.parentNode = null;
+    this.childNodes = [];
+    if (text !== '') this.appendChild(this.ownerDocument.createTextNode(text));
+  }
+  find(predicate) {
+    if (predicate(this)) return this;
+    for (const child of this.childNodes) {
+      const found = child.find(predicate);
+      if (found) return found;
+    }
+    return null;
+  }
+}
+
+function fakeDocument() {
+  const document = new FakeNode(9, '#document', null);
+  document.createElement = (tag) => new FakeNode(1, tag.toUpperCase(), document);
+  document.createTextNode = (text) => Object.assign(new FakeNode(3, '#text', document), { nodeValue: String(text) });
+  document.documentElement = document.appendChild(document.createElement('html'));
+  document.body = document.documentElement.appendChild(document.createElement('body'));
+  document.activeElement = document.body;
+  document.defaultView = globalThis;
+  return document;
+}
+
+// matchMedia vivo: `modern` con addEventListener, `legacy` sólo addListener (Safari < 14).
+function fakeMatchMedia(api, initial) {
+  const state = { ...initial };
+  const lists = [];
+  const matchMedia = (query) => {
+    const kind = query.includes('reduced-motion') ? 'reduce' : 'contrast';
+    const list = { media: query, kind, handlers: new Set(), get matches() { return Boolean(state[kind]); } };
+    if (api === 'modern') {
+      list.addEventListener = (type, handler) => { if (type === 'change') list.handlers.add(handler); };
+      list.removeEventListener = (type, handler) => { if (type === 'change') list.handlers.delete(handler); };
+    } else {
+      list.addListener = (handler) => list.handlers.add(handler);
+      list.removeListener = (handler) => list.handlers.delete(handler);
+    }
+    lists.push(list);
+    return list;
+  };
+  const set = (kind, value) => {
+    state[kind] = value;
+    for (const list of lists.filter((entry) => entry.kind === kind)) for (const handler of [...list.handlers]) handler({ matches: value, media: list.media });
+  };
+  const subscribers = () => lists.reduce((total, list) => total + list.handlers.size, 0);
+  return { matchMedia, set, subscribers };
+}
+
+async function mountFlow({ media = 'modern', reduce = false, contrast = false, observer = true, animate = true, importResult = 'ok' } = {}) {
+  const { component, React, createRoot } = await flowHarness;
+  const document = fakeDocument();
+  const observers = [];
+  const imports = [];
+  const errors = [];
+  const fakeMedia = media === 'none' ? null : fakeMatchMedia(media, { reduce, contrast });
+  const FakeFlow = ({ paused, reduced, sectionKey }) => React.createElement('div', { 'data-fake-flow': '', 'data-paused': String(paused), 'data-reduced': String(reduced), 'data-section-key': sectionKey });
+  Object.assign(globalThis, {
+    window: globalThis,
+    document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    HTMLIFrameElement: class HTMLIFrameElement {},
+    Element: class Element {},
+    __flowImport(specifier) {
+      imports.push(specifier);
+      return importResult === 'ok' ? Promise.resolve({ default: FakeFlow }) : Promise.reject(new Error('chunk caído'));
+    }
+  });
+  if (animate) globalThis.Element.prototype.animate = () => {};
+  if (fakeMedia) globalThis.matchMedia = fakeMedia.matchMedia;
+  else delete globalThis.matchMedia;
+  if (observer) {
+    globalThis.IntersectionObserver = class IntersectionObserver {
+      constructor(callback, options) { Object.assign(this, { callback, options, targets: [], disconnected: false }); observers.push(this); }
+      observe(target) { this.targets.push(target); }
+      disconnect() { this.disconnected = true; }
+    };
+  } else {
+    delete globalThis.IntersectionObserver;
+  }
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container, { onUncaughtError: (error) => errors.push(error), onRecoverableError: (error) => errors.push(error) });
+  await React.act(async () => root.render(React.createElement(component, { sectionKey: 'calzado paletas' })));
+  const layer = () => container.find((node) => node.getAttribute?.('class') === 'performance-flow');
+  const button = () => container.find((node) => node.nodeName === 'BUTTON');
+  return {
+    errors,
+    imports,
+    observers,
+    media: fakeMedia,
+    layer,
+    button,
+    flow: () => container.find((node) => node.hasAttribute?.('data-fake-flow')),
+    // Entrega una intersección a un observer (aunque ya esté desconectado: un
+    // callback en cola puede llegar después de un cambio de preferencia).
+    intersect: (io = observers.at(-1)) => React.act(async () => io.callback([{ isIntersecting: true, target: io.targets[0] }], io)),
+    setPreference: (kind, value) => React.act(async () => fakeMedia.set(kind, value)),
+    click: () => React.act(async () => {
+      const target = button();
+      const event = { type: 'click', target, bubbles: true, cancelable: true, timeStamp: 0, defaultPrevented: false, preventDefault() {}, stopPropagation() {} };
+      for (const { type, listener } of [...container.listeners]) if (type === 'click') listener(event);
+    }),
+    unmount: () => React.act(async () => root.unmount())
+  };
+}
+
+const flowState = (view) => ({
+  layer: view.layer() ? { ariaHidden: view.layer().getAttribute('aria-hidden'), flow: view.layer().getAttribute('data-flow'), children: view.layer().childNodes.length } : null,
+  button: view.button() ? { label: view.button().textContent, disabled: view.button().hasAttribute('disabled') } : null,
+  imports: view.imports.length,
+  errors: view.errors.map((error) => error.message)
+});
+const STATIC_DISABLED = {
+  layer: { ariaHidden: 'true', flow: null, children: 0 },
+  button: { label: 'Animación del fondo desactivada', disabled: true },
+  imports: 0,
+  errors: []
+};
+
+test('R3-002: monta sin matchMedia y queda el fondo estático, sin pedir Motion', async () => {
+  const view = await mountFlow({ media: 'none' });
+  assert.deepEqual(flowState(view), STATIC_DISABLED);
+  assert.equal(view.observers.length, 0, 'sin soporte no observa');
+  await view.unmount();
+  assert.deepEqual(view.errors, []);
+});
+
+test('R3-002: monta con matchMedia sin addEventListener (addListener heredado) y sigue las preferencias en vivo', async () => {
+  const view = await mountFlow({ media: 'legacy' });
+  assert.deepEqual(view.errors.map((error) => error.message), []);
+  assert.deepEqual(flowState(view).button, { label: 'Pausar animación del fondo', disabled: false });
+  assert.ok(view.media.subscribers() >= 2, 'suscripto a movimiento reducido y contraste con addListener');
+  await view.setPreference('reduce', true);
+  assert.deepEqual(flowState(view).button, { label: 'Animación del fondo desactivada', disabled: true });
+  await view.unmount();
+  assert.equal(view.media.subscribers(), 0, 'removeListener al desmontar');
+  assert.deepEqual(view.errors, []);
+});
+
+test('R4-002: con movimiento reducido no pide Motion aunque el catálogo entre en vista', async () => {
+  const view = await mountFlow({ reduce: true });
+  for (const io of view.observers) await view.intersect(io);
+  assert.deepEqual(flowState(view), STATIC_DISABLED);
+  await view.unmount();
+});
+
+test('R4-002: una intersección en cola tras activar movimiento reducido no pide Motion; al desactivarlo vuelve a observar', async () => {
+  const view = await mountFlow();
+  assert.equal(view.observers.length, 1);
+  const [stale] = view.observers;
+  await view.setPreference('reduce', true);
+  assert.equal(stale.disconnected, true, 'el cambio de preferencia desconecta el observer');
+  await view.intersect(stale);
+  assert.deepEqual(flowState(view), STATIC_DISABLED);
+  await view.setPreference('reduce', false);
+  assert.equal(view.observers.length, 2, 'vuelve a observar sin movimiento reducido');
+  await view.intersect();
+  assert.deepEqual(view.imports, ['./PerformanceFlowMotion.jsx']);
+  assert.equal(flowState(view).layer.flow, 'dark');
+  await view.unmount();
+});
+
+test('PerformanceFlowBackground conserva Motion diferido, pausa y reanudación en plataformas con soporte (PRESERVE)', async () => {
+  const view = await mountFlow();
+  assert.deepEqual(flowState(view), { ...STATIC_DISABLED, button: { label: 'Pausar animación del fondo', disabled: false } });
+  assert.deepEqual(view.observers[0].options, { rootMargin: '0px 0px 50% 0px' });
+  assert.equal(view.observers[0].targets[0], view.layer());
+  await view.intersect();
+  assert.deepEqual(view.imports, ['./PerformanceFlowMotion.jsx']);
+  assert.equal(view.observers[0].disconnected, true);
+  assert.equal(view.layer().getAttribute('data-flow'), 'dark');
+  assert.equal(view.flow().getAttribute('data-paused'), 'false');
+  assert.equal(view.flow().getAttribute('data-section-key'), 'calzado paletas');
+  await view.click();
+  assert.deepEqual(flowState(view).button, { label: 'Reanudar animación del fondo', disabled: false });
+  assert.equal(view.flow().getAttribute('data-paused'), 'true');
+  await view.click();
+  assert.deepEqual(flowState(view).button, { label: 'Pausar animación del fondo', disabled: false });
+  assert.equal(view.flow().getAttribute('data-paused'), 'false');
+  // Motion ya cargado: movimiento reducido pasa a la pose estática del motor, sin otra descarga.
+  await view.setPreference('reduce', true);
+  assert.equal(view.flow().getAttribute('data-reduced'), 'true');
+  assert.deepEqual(flowState(view).button, { label: 'Animación del fondo desactivada', disabled: true });
+  assert.equal(view.imports.length, 1);
+  await view.unmount();
+  assert.equal(view.media.subscribers(), 0);
+  assert.deepEqual(view.errors, []);
+});
+
+test('PerformanceFlowBackground conserva el fondo estático con contraste alto, sin IntersectionObserver y si el chunk falla (PRESERVE)', async () => {
+  const contrastMore = await mountFlow({ contrast: true });
+  assert.deepEqual(flowState(contrastMore), STATIC_DISABLED);
+  assert.equal(contrastMore.observers.length, 0);
+  await contrastMore.unmount();
+  const noObserver = await mountFlow({ observer: false });
+  assert.deepEqual(flowState(noObserver), STATIC_DISABLED);
+  await noObserver.unmount();
+  const failing = await mountFlow({ importResult: 'fail' });
+  await failing.intersect();
+  assert.deepEqual(flowState(failing), { ...STATIC_DISABLED, imports: 1 });
+  await failing.unmount();
+});

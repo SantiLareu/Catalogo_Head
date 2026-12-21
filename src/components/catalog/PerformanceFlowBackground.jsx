@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import '../../styles/performance-flow.css';
 
+// Sin matchMedia la preferencia queda en false (y supportsFlow() deja el fondo
+// estático); con MediaQueryList heredado (sólo addListener) se sigue en vivo.
 function mediaStore(query) {
+  const match = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : null);
   return {
     subscribe(onChange) {
-      const list = window.matchMedia(query);
-      list.addEventListener('change', onChange);
-      return () => list.removeEventListener('change', onChange);
+      const list = match();
+      if (typeof list?.addEventListener === 'function') {
+        list.addEventListener('change', onChange);
+        return () => list.removeEventListener('change', onChange);
+      }
+      if (typeof list?.addListener === 'function') {
+        list.addListener(onChange);
+        return () => list.removeListener(onChange);
+      }
+      return () => {};
     },
-    read: () => window.matchMedia(query).matches
+    read: () => Boolean(match()?.matches)
   };
 }
 const reducedMotion = mediaStore('(prefers-reduced-motion: reduce)');
@@ -25,8 +35,9 @@ function supportsFlow() {
 // Performance Flow oscuro detrás de las fichas (head-2027-performance-flow-integration
 // T2). La capa es decorativa (aria-hidden, sin eventos) y vive dentro de
 // #catalog-sections; el motor con Motion llega en un chunk aparte recién cuando el
-// catálogo está a medio viewport de entrar. Sin soporte, con contraste alto o si
-// el chunk falla, la capa queda vacía y sigue el fondo estático de product.css.
+// catálogo está a medio viewport de entrar. Sin soporte, con contraste alto, con
+// movimiento reducido (no se descarga Motion) o si el chunk falla, la capa queda
+// vacía y sigue el fondo estático de product.css.
 // El control pausa y reanuda sólo la animación del fondo.
 function PerformanceFlowBackground({ sectionKey }) {
   const layerRef = useRef(null);
@@ -44,10 +55,10 @@ function PerformanceFlowBackground({ sectionKey }) {
   else if (paused) label = 'Reanudar animación del fondo';
 
   useEffect(() => {
-    if (!allowed || Flow) return undefined;
+    if (!allowed || reduced || Flow) return undefined;
     let cancelled = false;
     const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
+      if (cancelled || !entries.some((entry) => entry.isIntersecting)) return;
       observer.disconnect();
       import('./PerformanceFlowMotion.jsx').then(
         (module) => {
@@ -63,7 +74,7 @@ function PerformanceFlowBackground({ sectionKey }) {
       cancelled = true;
       observer.disconnect();
     };
-  }, [allowed, Flow]);
+  }, [allowed, reduced, Flow]);
 
   return (
     <>
