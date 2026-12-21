@@ -485,7 +485,12 @@ npm run preview
     campaña 2026) →
     `assets/editorial/head-2027/2026-padel-coello-heroHeader-{960,1600}.webp`
     (derivados WebP con Sharp), integrada con la intro Impact Frame. Los
-    derechos de uso de esta foto del repo no están documentados.
+    derechos de uso de esta foto del repo no están documentados. Cuando la
+    intro puede reproducirse, el primer render ya pinta un telón negro (su
+    primer cuadro) sobre el catálogo, que sigue cargando debajo; el telón
+    cede cuando la capa de la intro llega a opacidad plena, sin plazos nuevos,
+    y se suelta al instante si la intro se omite, falla o no arranca antes del
+    corte de 1,2 s (deep link, movimiento reducido, input o foto sin cargar).
   - Escenas 2–5, material POP entregado: una única copia sin recodificar en
     `assets/editorial/head-2027/pop/` (`coello-poster.webp`,
     `coello-collection.mp4`, `extreme-collection.webp`, `balls-poster.webp`,

@@ -293,6 +293,12 @@ button.hero-slide-link{border:0;background:transparent}
 }
 .hero-cta:hover{background:var(--w)}
 
+/* Telón previo de la intro: el negro de su primer cuadro desde el primer
+   render, para que el catálogo (que carga debajo) no destelle. Queda debajo
+   de la capa (antes en el DOM) y cede cuando ésta llega a opacidad plena. */
+.impact-intro-cover{position:fixed;inset:0;z-index:100;background:var(--b);pointer-events:none}
+.impact-intro-cover[hidden]{display:none}
+
 /* Intro Impact Frame: capa fija sin punteros; sólo transform y opacity. */
 .impact-intro{
   position:fixed;
@@ -425,6 +431,7 @@ button.hero-slide-link{border:0;background:transparent}
 .promo-video :focus-visible{outline:3px solid var(--w);outline-offset:2px}
 
 @media (prefers-reduced-motion: reduce){
+  .impact-intro-cover,
   .impact-intro,
   .impact-intro-skip{display:none !important}
 }

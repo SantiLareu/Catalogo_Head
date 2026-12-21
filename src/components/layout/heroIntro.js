@@ -7,7 +7,7 @@
 
 export const INTRO_DURATION_MS = 2100;
 // Si la foto de la portada no está lista en este plazo desde el montaje, no
-// hay intro: el contenido ya visible queda como está.
+// hay intro: se suelta el telón y queda el catálogo, que cargó debajo.
 export const INTRO_START_CUTOFF_MS = 1200;
 export const INTRO_SAFETY_TIMEOUT_MS = INTRO_DURATION_MS + 900;
 
@@ -20,6 +20,16 @@ const IGNORED_TARGETS = '[data-intro-skip]';
 const EASE = 'cubic-bezier(.2, 0, 0, 1)';
 const EASE_IN = 'cubic-bezier(.4, 0, 1, 1)';
 const EASE_OUT = 'cubic-bezier(0, 0, .2, 1)';
+// La capa llega a opacidad plena en este punto de su entrada; ahí el telón
+// previo ya no se ve y cede, sobre la misma línea de tiempo.
+const OVERLAY_OPAQUE_AT = 0.04;
+
+// Telón previo: el negro del primer cuadro de la intro, pintado desde el
+// primer render (ImpactFrameIntro.jsx) para que el catálogo no destelle antes
+// de la intro. Se suelta una sola vez y nunca vuelve a mostrarse.
+export function releaseIntroCover(cover) {
+  if (cover) cover.hidden = true;
+}
 
 export function readIntroEnvironment(win = window, doc = document) {
   return {
@@ -109,8 +119,15 @@ export function buildIntroTracks(g, nodes) {
     if (el) tracks.push({ el, keyframes });
   };
 
-  // Entrada breve: la página ya pintada no salta de golpe a negro.
-  add(nodes.overlay, [{ offset: 0, opacity: 0 }, { offset: 0.04, opacity: 1 }, { offset: 1, opacity: 1 }]);
+  // Entrada breve de la capa; debajo, el telón negro la sostiene hasta que
+  // llega a opacidad plena, así el catálogo no se ve a través de la rampa.
+  add(nodes.overlay, [{ offset: 0, opacity: 0 }, { offset: OVERLAY_OPAQUE_AT, opacity: 1 }, { offset: 1, opacity: 1 }]);
+  add(nodes.cover, [
+    { offset: 0, opacity: 1 },
+    { offset: OVERLAY_OPAQUE_AT, opacity: 1 },
+    { offset: OVERLAY_OPAQUE_AT, opacity: 0 },
+    { offset: 1, opacity: 0 }
+  ]);
 
   // 1 · Título (0–700 ms): HEAD sube, la línea roja se dibuja, rótulo de temporada.
   nodes.typeLetters.forEach((el, i) => {
@@ -191,12 +208,13 @@ export function buildIntroTracks(g, nodes) {
   return tracks;
 }
 
-export function collectIntroNodes(overlay, hero) {
+export function collectIntroNodes(overlay, hero, cover = null) {
   if (!overlay || !hero) return null;
   const one = (root, selector) => root.querySelector(selector);
   const all = (root, selector) => [...root.querySelectorAll(selector)];
   return {
     overlay,
+    cover,
     bg: one(overlay, '.impact-intro-bg'),
     frame: one(overlay, '.impact-intro-frame'),
     frameImg: one(overlay, '.impact-intro-frame img'),
@@ -226,14 +244,20 @@ function isIgnoredTarget(target) {
 
 // Reproduce la intro sobre la foto ya cargada de la portada. Devuelve
 // `stop(reason)` o null si no puede reproducirse (falla segura: nada queda
-// oculto). Cualquier input, Escape, pestaña oculta, navegación, cambio real
+// oculto; el telón se suelta). Al terminar, por cualquier motivo, el telón se
+// suelta en el mismo instante en que se cancelan las animaciones. Cualquier input, Escape, pestaña oculta, navegación, cambio real
 // del viewport o cambio a movimiento reducido la corta; Tab no, para no
 // atrapar el foco. Un `resize` con el mismo ancho y alto (Chrome Android lo
 // emitió a los 26 ms de arrancar) no desalinea la geometría y no la corta.
 export function playImpactFrameIntro({ nodes, win = window, doc = document, onEnd }) {
   const env = readIntroEnvironment(win, doc);
-  if (!nodes || env.reducedMotion || !env.supportsAnimate || env.hidden) return null;
-  if (!isImageReady(nodes.heroImg) || !nodes.heroMedia || !nodes.frameImg) return null;
+  if (
+    !nodes || env.reducedMotion || !env.supportsAnimate || env.hidden ||
+    !isImageReady(nodes.heroImg) || !nodes.heroMedia || !nodes.frameImg
+  ) {
+    releaseIntroCover(nodes?.cover);
+    return null;
+  }
 
   let animations = [];
   let ended = false;
@@ -291,6 +315,7 @@ export function playImpactFrameIntro({ nodes, win = window, doc = document, onEn
     winListeners.forEach(([type, listener]) => win.removeEventListener(type, listener));
     motionQuery?.removeEventListener?.('change', onMotion);
     if (safetyTimer) win.clearTimeout(safetyTimer);
+    releaseIntroCover(nodes.cover);
     animations.forEach((animation) => {
       try {
         animation.cancel();
@@ -356,9 +381,11 @@ export function playImpactFrameIntro({ nodes, win = window, doc = document, onEn
 }
 
 // Arranque al cargar: sólo sin deep link ni movimiento reducido, después del
-// primer pintado, con la foto de la portada decodificada antes del corte y sin
-// input ni scroll del usuario. No pide media nueva. `onDecline` avisa una vez
-// si decide no reproducir (para liberar el carrusel). Devuelve `cancel()`.
+// doble rAF, con la foto de la portada decodificada antes del corte y sin
+// input ni scroll del usuario. No espera el first-contentful-paint: el telón
+// tapa el catálogo desde el primer render. No pide media nueva. `onDecline`
+// avisa una vez si decide no reproducir (para soltar el telón y liberar el
+// carrusel). Devuelve `cancel()`.
 export function bootImpactFrameIntro({
   img,
   hash,
@@ -375,15 +402,12 @@ export function bootImpactFrameIntro({
 
   let done = false;
   let framesPainted = false;
-  let contentPainted = !win.PerformanceObserver?.supportedEntryTypes?.includes('paint');
   let decoding = false;
   let frameId = 0;
-  let paintObserver = null;
 
   const cancel = () => {
     if (done) return;
     done = true;
-    paintObserver?.disconnect();
     win.cancelAnimationFrame?.(frameId);
     win.clearTimeout(cutoffTimer);
     BOOT_INPUT_EVENTS.forEach((type) => win.removeEventListener(type, decline, true));
@@ -397,7 +421,7 @@ export function bootImpactFrameIntro({
   }
 
   function attempt() {
-    if (done || decoding || !framesPainted || !contentPainted || !isImageReady(img)) return;
+    if (done || decoding || !framesPainted || !isImageReady(img)) return;
     decoding = true;
     Promise.resolve()
       .then(() => img.decode?.())
@@ -416,16 +440,6 @@ export function bootImpactFrameIntro({
   const cutoffTimer = win.setTimeout(decline, cutoffMs);
   BOOT_INPUT_EVENTS.forEach((type) => win.addEventListener(type, decline, true));
   img.addEventListener?.('load', attempt);
-  if (!contentPainted) {
-    // El contenido real ya se presentó: la intro nunca tapa una página en blanco.
-    paintObserver = new win.PerformanceObserver((list) => {
-      if (!list.getEntries().some((entry) => entry.name === 'first-contentful-paint')) return;
-      contentPainted = true;
-      paintObserver.disconnect();
-      attempt();
-    });
-    paintObserver.observe({ type: 'paint', buffered: true });
-  }
   frameId = win.requestAnimationFrame(() => {
     frameId = win.requestAnimationFrame(() => {
       framesPainted = true;

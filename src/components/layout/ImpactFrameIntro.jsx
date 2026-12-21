@@ -2,35 +2,51 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   bootImpactFrameIntro,
   collectIntroNodes,
-  playImpactFrameIntro
+  getIntroBlocker,
+  playImpactFrameIntro,
+  readIntroEnvironment,
+  releaseIntroCover
 } from './heroIntro.js';
 
-// Capa de la intro Impact Frame. La portada real ya está pintada y usable
+// Capa de la intro Impact Frame. La portada real ya está montada y usable
 // debajo: la capa no recibe punteros, no atrapa el foco y se corta con
 // cualquier input. Reutiliza la foto ya cargada de la portada.
+// Si la intro puede reproducirse, el primer render pinta además un telón negro
+// (su primer cuadro) sobre el catálogo, que sigue cargando debajo; se suelta al
+// declinar, si no arranca o al terminar, y nunca vuelve.
 function ImpactFrameIntro({ heroRef, titleRef, onActiveChange }) {
   const overlayRef = useRef(null);
+  const coverRef = useRef(null);
   const skipRef = useRef(null);
   const stopRef = useRef(null);
   const [active, setActive] = useState(false);
+  const [covered] = useState(() => getIntroBlocker(readIntroEnvironment()) === null);
 
   const play = useCallback(() => {
-    const nodes = collectIntroNodes(overlayRef.current, heroRef.current);
-    const stop = playImpactFrameIntro({
-      nodes,
-      onEnd: (reason) => {
-        stopRef.current = null;
-        if (reason === 'skip' && document.activeElement === skipRef.current) {
-          titleRef.current?.focus({ preventScroll: true });
+    let stop = null;
+    try {
+      const nodes = collectIntroNodes(overlayRef.current, heroRef.current, coverRef.current);
+      stop = playImpactFrameIntro({
+        nodes,
+        onEnd: (reason) => {
+          stopRef.current = null;
+          if (reason === 'skip' && document.activeElement === skipRef.current) {
+            titleRef.current?.focus({ preventScroll: true });
+          }
+          setActive(false);
+          onActiveChange(false);
         }
-        setActive(false);
-        onActiveChange(false);
-      }
-    });
+      });
+    } catch {
+      stop = null;
+    }
     if (stop) {
       stopRef.current = stop;
       setActive(true);
       onActiveChange(true);
+    } else {
+      releaseIntroCover(coverRef.current);
+      onActiveChange(false);
     }
   }, [heroRef, titleRef, onActiveChange]);
 
@@ -40,7 +56,10 @@ function ImpactFrameIntro({ heroRef, titleRef, onActiveChange }) {
       img,
       hash: window.location.hash,
       start: play,
-      onDecline: () => onActiveChange(false)
+      onDecline: () => {
+        releaseIntroCover(coverRef.current);
+        onActiveChange(false);
+      }
     });
     return () => {
       cancelBoot();
@@ -50,6 +69,7 @@ function ImpactFrameIntro({ heroRef, titleRef, onActiveChange }) {
 
   return (
     <>
+      <div className="impact-intro-cover" ref={coverRef} aria-hidden="true" hidden={!covered} />
       <div className="impact-intro" ref={overlayRef} aria-hidden="true">
         <div className="impact-intro-bg" />
         <div className="impact-intro-frame">

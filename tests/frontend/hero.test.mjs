@@ -1624,6 +1624,119 @@ test('falla segura: sin soporte, con movimiento reducido, sin foto lista o si an
   assert.deepEqual(ends, []);
 });
 
+// Destello del catálogo antes de la intro (pedido posterior): un telón negro,
+// el mismo negro del primer cuadro de la intro, tapa el catálogo (que carga
+// debajo) desde el primer render y durante la entrada 0→1 de la capa; cede
+// sobre la misma línea de tiempo de 2100 ms y nunca vuelve.
+const withCover = (options) => ({ ...fakeIntroNodes(options), cover: fakeElement('cover', { hidden: false }) });
+
+test('telón: cubre durante la entrada de la capa y cede justo cuando ésta llega a opacidad plena, sin cambiar la capa', () => {
+  const env = fakeEnvironment();
+  const nodes = withCover();
+  const stop = playImpactFrameIntro({ nodes, win: env.win, doc: env.doc, onEnd() {} });
+  const [overlay] = nodes.overlay.animations;
+  assert.deepEqual(
+    overlay.keyframes,
+    [{ offset: 0, opacity: 0 }, { offset: 0.04, opacity: 1 }, { offset: 1, opacity: 1 }],
+    'la entrada de la capa no cambia'
+  );
+  assert.equal(nodes.cover.animations.length, 1);
+  const [cover] = nodes.cover.animations;
+  assert.deepEqual(cover.options, { duration: INTRO_DURATION_MS, fill: 'both' }, 'misma línea de tiempo, sin espera propia');
+  const full = overlay.keyframes.find((keyframe) => keyframe.opacity === 1).offset;
+  assert.deepEqual(cover.keyframes, [
+    { offset: 0, opacity: 1 },
+    { offset: full, opacity: 1 },
+    { offset: full, opacity: 0 },
+    { offset: 1, opacity: 0 }
+  ]);
+  assert.equal(nodes.cover.hidden, false, 'mientras corre, el telón sigue debajo de la capa');
+  stop('cancel');
+});
+
+test('telón: se suelta en el mismo instante en que termina la intro, por cualquier motivo', async () => {
+  const endings = {
+    skip: (env) => env.emit('doc', 'keydown', { key: 'Escape' }),
+    input: (env) => env.emit('doc', 'pointerdown'),
+    resize: (env) => {
+      env.win.innerWidth += 10;
+      env.emit('win', 'resize');
+    },
+    timeout: (env) => env.clock.advance(INTRO_SAFETY_TIMEOUT_MS),
+    unmount: (env, stop) => stop('unmount'),
+    complete: async (env, stop, nodes) => {
+      allAnimations(nodes).forEach((animation) => animation.finish());
+      await flush();
+    }
+  };
+  for (const [reason, end] of Object.entries(endings)) {
+    const env = fakeEnvironment();
+    const nodes = withCover();
+    let seen = null;
+    const stop = playImpactFrameIntro({
+      nodes,
+      win: env.win,
+      doc: env.doc,
+      onEnd: (value) => {
+        seen = { value, hidden: nodes.cover.hidden, cancelled: nodes.cover.animations.every((a) => a.cancelled) };
+      }
+    });
+    await end(env, stop, nodes);
+    assert.deepEqual(seen, { value: reason, hidden: true, cancelled: true }, reason);
+    assert.equal(env.listenerCount(), 0, reason);
+  }
+});
+
+test('telón: si la intro no puede reproducirse, se suelta y queda el catálogo', () => {
+  const cases = [
+    ['unsupported', fakeEnvironment({ supportsAnimate: false }), withCover()],
+    ['reduced-motion', fakeEnvironment({ reducedMotion: true }), withCover()],
+    ['hidden', fakeEnvironment({ hidden: true }), withCover()],
+    ['image', fakeEnvironment(), withCover({ imageReady: false })],
+    ['animate', fakeEnvironment(), withCover()]
+  ];
+  cases[4][2].heroRunway.animateError = new Error('boom');
+  for (const [label, env, nodes] of cases) {
+    assert.equal(playImpactFrameIntro({ nodes, win: env.win, doc: env.doc, onEnd() {} }), null, label);
+    assert.equal(nodes.cover.hidden, true, label);
+    assert.equal(nodes.overlay.classList.contains('is-playing'), false, label);
+    assert.equal(env.listenerCount(), 0, label);
+  }
+});
+
+test('telón en el primer render: ImpactFrameIntro lo pinta sólo si la intro es elegible, fijo, negro, debajo de la capa y sin bloquear', async () => {
+  const intro = (await readFile(path.join(repoRoot, 'src/components/layout/ImpactFrameIntro.jsx'), 'utf8')).replace(/\r\n/g, '\n');
+  const css = await readFile(path.join(repoRoot, 'src/styles/hero.css'), 'utf8');
+  assert.match(intro, /const \[covered\] = useState\(\(\) => getIntroBlocker\(readIntroEnvironment\(\)\) === null\);/);
+  assert.match(intro, /<div className="impact-intro-cover" ref=\{coverRef\} aria-hidden="true" hidden=\{!covered\} \/>/);
+  assert.ok(
+    intro.indexOf('className="impact-intro-cover"') < intro.indexOf('className="impact-intro"'),
+    'el telón queda debajo de la capa (mismo z-index, antes en el DOM)'
+  );
+  assert.match(intro, /collectIntroNodes\(overlayRef\.current, heroRef\.current, coverRef\.current\)/);
+  const rule = css.match(/\.impact-intro-cover\{([^}]*)\}/)?.[1] ?? '';
+  for (const declaration of ['position:fixed', 'inset:0', 'z-index:100', 'background:var(--b)', 'pointer-events:none']) {
+    assert.ok(rule.includes(declaration), declaration);
+  }
+  assert.doesNotMatch(rule, /display|opacity|transition|animation/, 'visible desde el primer pintado, sin rampa propia');
+  assert.match(css, /\.impact-intro-cover\[hidden\]\{display:none\}/);
+  const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(reduced, /\.impact-intro-cover[\s\S]*display:\s*none\s*!important/);
+});
+
+test('telón: ImpactFrameIntro lo suelta al declinar el arranque y si play no arranca o lanza, liberando también la portada', async () => {
+  const intro = (await readFile(path.join(repoRoot, 'src/components/layout/ImpactFrameIntro.jsx'), 'utf8')).replace(/\r\n/g, '\n');
+  const boot = intro.slice(intro.indexOf('bootImpactFrameIntro({'));
+  assert.match(boot, /onDecline: \(\) => \{\s*releaseIntroCover\(coverRef\.current\);\s*onActiveChange\(false\);\s*\}/);
+  const play = intro.slice(intro.indexOf('const play = useCallback'), intro.indexOf('useEffect('));
+  assert.match(play, /try \{[\s\S]*playImpactFrameIntro\([\s\S]*\} catch \{/, 'un play que lanza no deja el telón');
+  assert.match(
+    play,
+    /\} else \{\s*releaseIntroCover\(coverRef\.current\);\s*onActiveChange\(false\);\s*\}/,
+    'play nulo: telón suelto y la portada deja de esperar la intro'
+  );
+});
+
 test('boot: arranca una vez tras el primer pintado con la foto lista', async () => {
   const env = fakeEnvironment();
   const nodes = fakeIntroNodes();
@@ -1642,35 +1755,30 @@ test('boot: arranca una vez tras el primer pintado con la foto lista', async () 
   assert.equal(env.listenerCount(), 0);
 });
 
-test('boot: con PerformanceObserver espera el first-contentful-paint real además del doble rAF', async () => {
+// El telón tapa el catálogo desde el primer render: esperar su FCP sería un
+// bloqueo (o un destello) y ya no protege nada. Sigue el doble rAF.
+test('boot: no espera el first-contentful-paint; arranca tras el doble rAF con la foto lista', async () => {
   const env = fakeEnvironment();
-  let observerCallback = null;
-  let disconnected = false;
+  let observers = 0;
   env.win.PerformanceObserver = class {
     static supportedEntryTypes = ['paint'];
-    constructor(callback) {
-      observerCallback = callback;
+    constructor() {
+      observers += 1;
     }
-    observe(options) {
-      assert.deepEqual(options, { type: 'paint', buffered: true });
-    }
-    disconnect() {
-      disconnected = true;
-    }
+    observe() {}
+    disconnect() {}
   };
   let starts = 0;
   bootImpactFrameIntro({ img: fakeIntroNodes().heroImg, hash: '', win: env.win, doc: env.doc, start: () => { starts += 1; } });
   env.clock.frame();
+  await flush();
+  assert.equal(starts, 0, 'sigue esperando el doble rAF');
   env.clock.frame();
   await flush();
-  assert.equal(starts, 0, 'sin FCP todavía');
-  observerCallback({ getEntries: () => [{ name: 'first-paint' }] });
-  await flush();
-  assert.equal(starts, 0);
-  observerCallback({ getEntries: () => [{ name: 'first-contentful-paint' }] });
-  await flush();
-  assert.equal(starts, 1);
-  assert.equal(disconnected, true);
+  assert.equal(starts, 1, 'sin FCP reportado igual arranca');
+  assert.equal(observers, 0);
+  assert.equal(env.listenerCount(), 0);
+  assert.equal(env.clock.pending, 0);
 });
 
 test('boot: deep link, movimiento reducido o pestaña oculta aterrizan en el contenido', async () => {
