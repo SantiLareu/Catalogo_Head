@@ -173,9 +173,14 @@ montado para retomarse y se libera al dejar la escena.
 
 El nodo raíz expone además `data-media-integrity-status` con la última
 verificación a pedido: `verifying`, `verified`, `invalid`, `error` o
-`unavailable`. Un MP4 alterado (`invalid`) cambia también
-`data-integrity-status` a `invalid` de forma permanente; una falla de red
-(`error`) no lo cambia, porque no prueba una alteración.
+`unavailable`. Un MP4 alterado (`invalid`: bytes de más o, con el tamaño
+firmado completo, un SHA-256 distinto) cambia también `data-integrity-status`
+a `invalid` de forma permanente. Una falla de transferencia (`error`: red
+cortada, HTTP 404 u otro HTTP fallido, o un cuerpo que termina antes del
+tamaño firmado) no lo cambia, porque no prueba una alteración: no crea Blob
+URL ni asigna `src`, y un pedido posterior vuelve a descargar y sólo reproduce
+si recibe el tamaño firmado exacto con su hash. La CLI y la verificación de
+arranque siguen tratando un archivo protegido ausente o corto como `invalid`.
 
 ## Archivos protegidos
 

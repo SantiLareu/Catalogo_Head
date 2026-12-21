@@ -47,7 +47,9 @@ export function createVerifiedMediaSource({
     onStatus?.('verifying');
     const result = await verifyProtectedEntry(published, entry, {
       signal: record.controller?.signal,
-      onProgress: () => record.listeners.forEach((listener) => listener())
+      onProgress: () => record.listeners.forEach((listener) => listener()),
+      // Un 404 o una descarga corta no prueban alteración: `error`, reintentable.
+      incompleteTransferIsError: true
     });
     // Soltado mientras tanto: los bytes tardíos se descartan sin crear URL.
     if (record.disposed) return ABORTED;

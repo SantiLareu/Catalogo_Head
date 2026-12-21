@@ -201,8 +201,15 @@ export async function authenticatePublishedManifest(
 // tamaño firmados. Devuelve `{ status: 'verified', bytes }` con los bytes
 // exactos comprobados, o `invalid`/`error`. `signal` permite cancelar;
 // `onProgress` lee el cuerpo por partes, avisa cada parte y corta en cuanto
-// supera el tamaño firmado.
-export async function verifyProtectedEntry(published, file, { signal, onProgress } = {}) {
+// supera el tamaño firmado. Con `incompleteTransferIsError` (videos a pedido)
+// un HTTP 404 o un cuerpo completo más corto que el firmado son `error`
+// reintentable en lugar de `invalid`; nunca devuelven bytes. Bytes de más o un
+// hash distinto con el tamaño firmado siguen siendo `invalid`.
+export async function verifyProtectedEntry(
+  published,
+  file,
+  { signal, onProgress, incompleteTransferIsError = false } = {}
+) {
   let url;
   try {
     url = resolveProtectedUrl(file.path, published.publicationBase);
@@ -221,7 +228,9 @@ export async function verifyProtectedEntry(published, file, { signal, onProgress
   } catch {
     return { status: 'error' };
   }
-  if (!response.ok) return { status: response.status === 404 ? 'invalid' : 'error' };
+  if (!response.ok) {
+    return { status: response.status === 404 && !incompleteTransferIsError ? 'invalid' : 'error' };
+  }
   let contents;
   try {
     contents = await readResponseBytes(response, file.size, onProgress);
@@ -229,6 +238,7 @@ export async function verifyProtectedEntry(published, file, { signal, onProgress
     return { status: 'error' };
   }
   if (contents === null) return { status: 'invalid' };
+  if (incompleteTransferIsError && contents.byteLength < file.size) return { status: 'error' };
   let digest;
   try {
     digest = await sha256Bytes(published.cryptoImpl, contents);

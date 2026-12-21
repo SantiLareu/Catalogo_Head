@@ -286,20 +286,43 @@ test('rechazo: un MP4 más largo que el firmado se corta en cuanto excede el tam
   assert.deepEqual(registry.created, []);
 });
 
-test('fallas: red cortada o HTTP 500 son error; 404 es invalid; nunca hay Blob URL', async () => {
+test('fallas de transferencia: red cortada, HTTP 500, 404 o cuerpo corto son error reintentable, sin Blob URL', async () => {
   const mp4 = '/Catalogo_Head/assets/coello-collection-Cq2wacLb.mp4';
-  for (const [options, expected] of [
-    [{ fail: new Set([mp4]) }, 'error'],
-    [{ status: new Map([[mp4, 500]]) }, 'error'],
-    [{ status: new Map([[mp4, 404]]) }, 'invalid']
+  for (const [name, options, truncate] of [
+    ['red cortada', { fail: new Set([mp4]) }],
+    ['HTTP 500', { status: new Map([[mp4, 500]]) }],
+    ['HTTP 404', { status: new Map([[mp4, 404]]) }],
+    ['cuerpo corto completo', {}, true]
   ]) {
     const publication = createPublication();
-    const { source, registry, statuses } = createSource(createFetch(publication.resources, options));
-    const lease = source.acquire(COELLO_URL);
-    assert.deepEqual(await lease.ready, { status: expected }, expected);
-    assert.deepEqual(registry.created, []);
-    assert.deepEqual(statuses, ['verifying', expected]);
+    if (truncate) publication.resources.set(mp4, publication.coello.subarray(0, publication.coello.length - 4));
+    const registry = createUrlRegistry();
+    const statuses = [];
+    const dataset = {};
+    const reporter = createIntegrityStatusReporter(dataset);
+    reporter.publication('pending');
+    const source = createVerifiedMediaSource({
+      authentication: authenticate(createFetch(publication.resources, options)),
+      onStatus: (status) => { statuses.push(status); reporter.media(status); },
+      createObjectURL: registry.createObjectURL,
+      revokeObjectURL: registry.revokeObjectURL
+    });
+    const lease = source.acquire(COELLO_URL, { onProgress() {} });
+    assert.deepEqual(await lease.ready, { status: 'error' }, name);
+    assert.deepEqual(registry.created, [], `${name}: sin Blob URL`);
+    assert.deepEqual(statuses, ['verifying', 'error'], name);
+    assert.equal(dataset.integrityStatus, 'pending', `${name}: no es una alteración`);
     lease.release();
+
+    options.fail?.clear();
+    options.status?.clear();
+    publication.resources.set(mp4, publication.coello);
+    const retry = source.acquire(COELLO_URL, { onProgress() {} });
+    const result = await retry.ready;
+    assert.equal(result.status, 'verified', `${name}: el reintento verifica`);
+    assert.deepEqual(Buffer.from(await registry.blobs.get(result.url).arrayBuffer()), publication.coello);
+    assert.equal(dataset.integrityStatus, 'pending', `${name}: no queda invalid`);
+    retry.release();
   }
 });
 

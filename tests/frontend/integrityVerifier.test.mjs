@@ -191,6 +191,25 @@ test('errores HTTP y de red se clasifican como error', async () => {
   );
 });
 
+test('verificación completa y de arranque: archivo protegido ausente (404) o corto siguen siendo invalid', async () => {
+  for (const isDeferred of [undefined, (path) => path.endsWith('.mp4')]) {
+    const missing = createBrowserFixture();
+    missing.resources.delete('/ownership.json');
+    const short = createBrowserFixture();
+    short.resources.set('/ownership.json', short.resources.get('/ownership.json').subarray(0, 5));
+    for (const fixture of [missing, short]) {
+      assert.equal(
+        await verifyPublishedIntegrity(companyConfig, {
+          fetchImpl: createFetch(fixture.resources),
+          baseUrl: new URL('https://catalog.example/'),
+          isDeferred
+        }),
+        'invalid'
+      );
+    }
+  }
+});
+
 test('contenido alterado, JSON, firma y PEM malformados son invalid', async () => {
   const altered = createBrowserFixture();
   altered.resources.set('/ownership.json', '{"owner":"otro"}\n');
