@@ -11,10 +11,10 @@ export function PlayIcon() {
 
 // Hueco del video de Coello y Balls, al lado de su póster (head-2027-pop-
 // refinement T1). Reserva la proporción real del video desde el principio, así
-// reproducir no mueve nada. Con la escena activa a la vista, el hueco monta el
-// video con controles nativos y arranca solo, silenciado (la fuente la asigna
-// Hero.jsx con startInlineVideo). Sin montar (movimiento reducido, fuera de
-// vista, error) o con el autoplay bloqueado, ofrece «Ver campaña»/«Ver video»;
+// reproducir no mueve nada. Sin pedido (o fuera de vista, con error) ofrece
+// «Ver campaña»/«Ver video»; al tocarlo, el hueco monta el video con controles
+// nativos y arranca silenciado (la fuente verificada la asigna Hero.jsx con
+// startInlineVideo). Con el arranque bloqueado vuelve a ofrecer el botón;
 // si ese botón tenía el foco, el foco pasa al video que lo reemplaza. Con el
 // video usable, «Activar sonido»/«Silenciar video» va en su esquina superior.
 function PromoInlineVideo({ video, mounted, showPlay, session, sound, videoRef, onRequest, onToggleSound }) {

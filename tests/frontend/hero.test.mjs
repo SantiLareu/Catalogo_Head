@@ -5,7 +5,10 @@
 // global, espera al fin real de un video en curso, «Colección Coello» hacia la
 // Coello Junior 2026 y videos de Coello y Balls junto a su póster. Pedido
 // posterior: Coello, Balls y Speed arrancan solos y sin sonido al entrar a su
-// escena; el sonido es una elección del usuario para ese montaje. Prueba los
+// escena; el sonido es una elección del usuario para ese montaje.
+// head-2027-verified-pop-video T1 (S2, S5): la portada vuelve a ser estática;
+// un video sólo se monta (y se descarga y verifica) cuando el usuario lo pide,
+// nunca por la rotación ni al entrar a la escena. Prueba los
 // contratos observables de los módulos puros que usan Hero.jsx e
 // ImpactFrameIntro.jsx, con reloj y DOM falsos.
 import test from 'node:test';
@@ -136,6 +139,11 @@ function atScene(index, options) {
   let state = readyCarousel(options);
   while (state.index !== index) state = carouselReducer(state, { type: 'auto' });
   return state;
+}
+
+// Pide el video de la escena (botón del hueco o «Reproducir video»).
+function requestedAt(index, options) {
+  return carouselReducer(atScene(index, options), { type: 'video-request' });
 }
 
 // ---------------------------------------------------------------- slides
@@ -348,38 +356,51 @@ test('autoplay: avanza cada 3 s (2999 ms todavía no), envuelve y deja un solo t
   assert.equal(carousel.state.announcement, '', 'el avance automático es silencioso');
 });
 
-test('autoplay real: Coello, Balls y Speed arrancan solos al entrar, sin sonido, y retienen su escena hasta el fin real', () => {
+test('portada estática: la rotación recorre las cinco escenas cada 3 s sin montar ni pedir ningún video', () => {
   const clock = createClock();
   const carousel = createCarouselHarness(readyCarousel(), clock);
   const visited = [];
-  for (let step = 0; step < heroSlides.length; step += 1) {
+  for (let step = 0; step < heroSlides.length * 2; step += 1) {
     const { index } = carousel.state;
     const kind = heroSlides[index].video?.kind ?? null;
     const plan = getInlineVideoPlan(carousel.state);
-    assert.deepEqual([plan.kind, plan.mount], [kind, kind != null], `escena ${index + 1}: video sólo donde lo hay, sin pedido`);
-    if (kind == null) {
-      clock.advance(2999);
-      assert.equal(carousel.state.index, index);
-      clock.advance(1);
-    } else {
-      assert.deepEqual([plan.started, plan.showPlay, plan.sound], [false, false, false], `escena ${index + 1}: sin sonido`);
-      assert.equal(getAutoplayDelay(carousel.state), null, 'arrancando: no se corta a los 3 s');
-      assert.equal(clock.pending, 0);
-      carousel.dispatch({ type: 'video-playing', session: plan.session });
-      assert.equal(getInlineVideoPlan(carousel.state).started, true);
-      clock.advance(60_000);
-      assert.equal(carousel.state.index, index, 'el clip no se corta');
-      carousel.dispatch({ type: 'video-ended', session: plan.session });
-      assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'al terminar se libera el video');
-      clock.advance(0);
-    }
+    assert.deepEqual(
+      [plan.kind, plan.mount, plan.showPlay, plan.soundControl, plan.sound],
+      [kind, false, kind != null, false, false],
+      `escena ${index + 1}: póster y, si hay video, sólo su botón de reproducción`
+    );
+    assert.equal(getAutoplayDelay(carousel.state), 3000, 'el temporizador nunca arranca un video');
+    clock.advance(2999);
+    assert.equal(carousel.state.index, index);
+    clock.advance(1);
     visited.push(index);
     assert.equal(carousel.state.index, (index + 1) % heroSlides.length, 'pasa a la escena siguiente');
     assert.equal(carousel.state.announcement, '', 'en silencio');
   }
-  assert.deepEqual(visited, [0, 1, 2, 3, 4]);
-  clock.advance(3000);
-  assert.equal(carousel.state.index, 1, 'y sigue rotando');
+  assert.deepEqual(visited, [0, 1, 2, 3, 4, 0, 1, 2, 3, 4]);
+});
+
+test('a pedido: Coello, Balls y Speed montan su video sin sonido y retienen su escena hasta el fin real', () => {
+  for (const index of [COELLO_COLLECTION_INDEX, BALLS_INDEX, SPEED_INDEX]) {
+    const clock = createClock();
+    const carousel = createCarouselHarness(atScene(index), clock);
+    assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'sin pedido no hay video');
+    carousel.dispatch({ type: 'video-request' });
+    const plan = getInlineVideoPlan(carousel.state);
+    assert.deepEqual([plan.mount, plan.started, plan.showPlay, plan.sound], [true, false, false, false], `escena ${index + 1}: sin sonido`);
+    assert.equal(getAutoplayDelay(carousel.state), null, 'arrancando: no se corta a los 3 s');
+    assert.equal(clock.pending, 0);
+    carousel.dispatch({ type: 'video-playing', session: plan.session });
+    assert.equal(getInlineVideoPlan(carousel.state).started, true);
+    clock.advance(60_000);
+    assert.equal(carousel.state.index, index, 'el clip no se corta');
+    carousel.dispatch({ type: 'video-ended', session: plan.session });
+    assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'al terminar se libera el video');
+    clock.advance(0);
+    assert.equal(carousel.state.index, (index + 1) % heroSlides.length, 'pasa a la escena siguiente');
+    assert.equal(carousel.state.announcement, '', 'en silencio');
+    assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'la escena siguiente no arranca sola');
+  }
 });
 
 // Flechas y swipe despachan la misma acción { source: 'user' } (Hero.jsx).
@@ -433,9 +454,8 @@ test('S2: hover, foco, menú o cualquier otra señal de la página no detienen l
   assert.equal(carousel.state.index, 0);
   clock.advance(1);
   assert.equal(carousel.state.index, 1, 'el temporizador en curso no se reinició');
-  // Coello Collection espera su clip; al terminar, la rotación sigue.
-  carousel.dispatch({ type: 'video-ended', session: getInlineVideoPlan(carousel.state).session });
-  clock.advance(0);
+  // Coello Collection sin pedido dura como una estática.
+  clock.advance(3000);
   assert.equal(carousel.state.index, 2);
   clock.advance(3000);
   assert.equal(carousel.state.index, 3);
@@ -565,45 +585,55 @@ test('movimiento reducido: sin rotación ni autoplay; flechas y videos a pedido 
   assert.equal(carousel.state.index, SPEED_INDEX);
 });
 
-test('un cambio a movimiento reducido detiene rotación y autoplay de Speed; al volver, la rotación sigue', () => {
+test('un cambio a movimiento reducido detiene la rotación sin cortar un video pedido; al volver, nada arranca solo', () => {
   const clock = createClock();
   const carousel = createCarouselHarness(atScene(SPEED_INDEX), clock);
-  const { session } = getInlineVideoPlan(carousel.state);
-  carousel.dispatch({ type: 'video-playing', session });
   carousel.dispatch({ type: 'reduced-motion', value: true });
-  assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'el autoplay silencioso se libera');
-  assert.equal(getInlineVideoPlan(carousel.state).showPlay, true);
+  assert.deepEqual([getInlineVideoPlan(carousel.state).mount, getInlineVideoPlan(carousel.state).showPlay], [false, true]);
   clock.advance(60_000);
   assert.equal(carousel.state.index, SPEED_INDEX);
   carousel.dispatch({ type: 'reduced-motion', value: false });
-  assert.equal(getInlineVideoPlan(carousel.state).mount, true, 'Speed vuelve a arrancar solo');
-  carousel.dispatch({ type: 'video-blocked', session: getInlineVideoPlan(carousel.state).session });
+  assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'Speed no arranca solo');
   clock.advance(3000);
   assert.equal(carousel.state.index, 0, 'y la rotación continúa sin una pausa pegajosa');
+
+  const requested = createCarouselHarness(requestedAt(SPEED_INDEX), createClock());
+  const { session } = getInlineVideoPlan(requested.state);
+  requested.dispatch({ type: 'video-playing', session });
+  requested.dispatch({ type: 'reduced-motion', value: true });
+  const plan = getInlineVideoPlan(requested.state);
+  assert.deepEqual([plan.mount, plan.session], [true, session], 'el video pedido por el usuario sigue');
 });
 
 // ----------------------------------------------- Coello y Balls emparejados
 
-test('Coello y Balls: al entrar a su escena montan su video sin pedido, sin sonido; sólo a la vista, con la pestaña visible, sin intro ni movimiento reducido', () => {
+test('Coello y Balls: al entrar muestran su botón de reproducción; el pedido monta el video sin sonido sólo a la vista, con la pestaña visible y sin intro', () => {
   for (const index of [COELLO_COLLECTION_INDEX, BALLS_INDEX]) {
-    const base = atScene(index);
+    const idle = getInlineVideoPlan(atScene(index));
+    assert.deepEqual(
+      [idle.kind, idle.mount, idle.showPlay, idle.sound, idle.soundControl],
+      ['paired', false, true, false, false],
+      `escena ${index + 1}: sin pedido, sólo «Ver campaña»/«Ver video»`
+    );
+    assert.equal(getAutoplayDelay(atScene(index)), 3000);
+    const base = requestedAt(index);
     const plan = getInlineVideoPlan(base);
     assert.deepEqual(
       [plan.kind, plan.mount, plan.showPlay, plan.sound, plan.soundControl],
       ['paired', true, false, false, true],
-      `escena ${index + 1}: video montado y silenciado, con su botón de sonido`
+      `escena ${index + 1}: video pedido, silenciado, con su botón de sonido`
     );
     assert.equal(getAutoplayDelay(base), null, 'arrancando: no se corta a los 3 s');
     for (const [action, label] of [
       [{ type: 'in-view', value: false }, 'fuera de vista'],
       [{ type: 'page-visible', value: false }, 'pestaña oculta'],
-      [{ type: 'intro', value: true }, 'intro activa'],
-      [{ type: 'reduced-motion', value: true }, 'movimiento reducido']
+      [{ type: 'intro', value: true }, 'intro activa']
     ]) {
       const closed = getInlineVideoPlan(carouselReducer(base, action));
       assert.deepEqual([closed.mount, closed.sound, closed.soundControl], [false, false, false], label);
       assert.equal(closed.showPlay, true, `${label}: el hueco ofrece reproducir`);
     }
+    assert.equal(getInlineVideoPlan(carouselReducer(base, { type: 'reduced-motion', value: true })).mount, true, 'movimiento reducido no corta un pedido');
   }
   for (const index of [0, 2]) {
     const plan = getInlineVideoPlan(atScene(index));
@@ -616,7 +646,7 @@ test('Coello y Balls: al entrar a su escena montan su video sin pedido, sin soni
 test('Coello y Balls: reproduciendo, la escena espera hasta el fin real y entonces avanza', () => {
   for (const index of [COELLO_COLLECTION_INDEX, BALLS_INDEX]) {
     const clock = createClock();
-    const carousel = createCarouselHarness(atScene(index), clock);
+    const carousel = createCarouselHarness(requestedAt(index), clock);
     const plan = getInlineVideoPlan(carousel.state);
     assert.equal(plan.mount, true);
     assert.equal(getAutoplayDelay(carousel.state), null, 'arrancando: el arranque no corta el clip');
@@ -630,14 +660,14 @@ test('Coello y Balls: reproduciendo, la escena espera hasta el fin real y entonc
     clock.advance(0);
     assert.equal(carousel.state.index, index + 1, 'al terminar pasa a la escena siguiente');
     assert.equal(carousel.state.announcement, '');
-    assert.equal(getInlineVideoPlan(carousel.state).mount, index + 1 === SPEED_INDEX, 'la escena siguiente monta su propio video, si lo tiene');
+    assert.equal(getInlineVideoPlan(carousel.state).mount, false, 'la escena siguiente no arranca sola');
   }
 });
 
 test('Coello y Balls: pausado, bloqueado, con error o trabado vuelve al ritmo de 3 s', () => {
   for (const type of ['video-paused', 'video-blocked', 'video-error', 'video-stalled']) {
     const clock = createClock();
-    const carousel = createCarouselHarness(atScene(COELLO_COLLECTION_INDEX), clock);
+    const carousel = createCarouselHarness(requestedAt(COELLO_COLLECTION_INDEX), clock);
     const { session } = getInlineVideoPlan(carousel.state);
     if (type !== 'video-blocked' && type !== 'video-error') carousel.dispatch({ type: 'video-playing', session });
     clock.advance(10_000);
@@ -659,7 +689,7 @@ test('Coello y Balls: pausado, bloqueado, con error o trabado vuelve al ritmo de
 
 test('Coello y Balls: reanudar con los controles nativos vuelve a esperar el fin del video', () => {
   const clock = createClock();
-  const carousel = createCarouselHarness(atScene(BALLS_INDEX), clock);
+  const carousel = createCarouselHarness(requestedAt(BALLS_INDEX), clock);
   const { session } = getInlineVideoPlan(carousel.state);
   carousel.dispatch({ type: 'video-playing', session });
   carousel.dispatch({ type: 'video-paused', session });
@@ -678,7 +708,7 @@ test('Coello y Balls: reanudar con los controles nativos vuelve a esperar el fin
 });
 
 test('Coello y Balls: con error, tocar de nuevo reintenta con un montaje nuevo', () => {
-  let state = atScene(COELLO_COLLECTION_INDEX);
+  let state = requestedAt(COELLO_COLLECTION_INDEX);
   const first = getInlineVideoPlan(state).session;
   state = carouselReducer(state, { type: 'video-error', session: first });
   assert.equal(carouselReducer(state, { type: 'video-blocked', session: first }), state, 'el rechazo de play() no tapa el error');
@@ -691,7 +721,7 @@ test('Coello y Balls: con error, tocar de nuevo reintenta con un montaje nuevo',
 test('Coello y Balls: salir de vista u ocultar la pestaña libera el video pedido; la rotación sigue fuera de vista', () => {
   for (const leave of [{ type: 'in-view', value: false }, { type: 'page-visible', value: false }]) {
     const clock = createClock();
-    const carousel = createCarouselHarness(atScene(COELLO_COLLECTION_INDEX), clock);
+    const carousel = createCarouselHarness(requestedAt(COELLO_COLLECTION_INDEX), clock);
     const { session } = getInlineVideoPlan(carousel.state);
     carousel.dispatch({ type: 'video-playing', session });
     carousel.dispatch({ type: 'video-sound', session, value: true });
@@ -703,8 +733,14 @@ test('Coello y Balls: salir de vista u ocultar la pestaña libera el video pedid
       assert.equal(carousel.state.index, 2, 'fuera de vista sigue rotando');
     } else {
       carousel.dispatch({ ...leave, value: true });
+      assert.deepEqual(
+        [getInlineVideoPlan(carousel.state).mount, getInlineVideoPlan(carousel.state).showPlay],
+        [false, true],
+        'al volver no arranca solo: ofrece reproducir'
+      );
+      carousel.dispatch({ type: 'video-request' });
       const back = getInlineVideoPlan(carousel.state);
-      assert.equal(back.mount, true, 'al volver arranca solo otra vez');
+      assert.equal(back.mount, true);
       assert.notEqual(back.session, session, 'con un montaje nuevo');
       assert.equal(back.sound, false, 'y sin sonido: el sonido elegido era del montaje liberado');
     }
@@ -713,7 +749,7 @@ test('Coello y Balls: salir de vista u ocultar la pestaña libera el video pedid
 
 test('Coello y Balls: la flecha deja el video al instante; eventos del video dejado no mueven la escena nueva', () => {
   const clock = createClock();
-  const carousel = createCarouselHarness(atScene(COELLO_COLLECTION_INDEX), clock);
+  const carousel = createCarouselHarness(requestedAt(COELLO_COLLECTION_INDEX), clock);
   const { session } = getInlineVideoPlan(carousel.state);
   carousel.dispatch({ type: 'video-playing', session });
   carousel.dispatch({ type: 'next', source: 'user' });
@@ -728,8 +764,10 @@ test('Coello y Balls: la flecha deja el video al instante; eventos del video dej
 
 // --------------------------------------------------------------- Speed
 
-test('Speed: el autoplay silencioso sólo se monta con su escena activa, a la vista, pestaña visible, sin intro ni movimiento reducido', () => {
-  const base = atScene(SPEED_INDEX);
+test('Speed: sin pedido muestra su miniatura y «Reproducir video»; el pedido se monta sólo con su escena activa, a la vista, pestaña visible y sin intro', () => {
+  const idle = getInlineVideoPlan(atScene(SPEED_INDEX));
+  assert.deepEqual({ mount: idle.mount, showPlay: idle.showPlay }, { mount: false, showPlay: true });
+  const base = requestedAt(SPEED_INDEX);
   assert.deepEqual(
     { mount: getInlineVideoPlan(base).mount, showPlay: getInlineVideoPlan(base).showPlay },
     { mount: true, showPlay: false }
@@ -737,8 +775,7 @@ test('Speed: el autoplay silencioso sólo se monta con su escena activa, a la vi
   for (const [action, label] of [
     [{ type: 'in-view', value: false }, 'fuera de vista'],
     [{ type: 'page-visible', value: false }, 'pestaña oculta'],
-    [{ type: 'intro', value: true }, 'intro activa'],
-    [{ type: 'reduced-motion', value: true }, 'movimiento reducido']
+    [{ type: 'intro', value: true }, 'intro activa']
   ]) {
     assert.equal(getInlineVideoPlan(carouselReducer(base, action)).mount, false, label);
   }
@@ -756,7 +793,7 @@ test('Speed: el autoplay silencioso sólo se monta con su escena activa, a la vi
 test('sonido: cada montaje arranca silenciado; activarlo no reinicia, no vuelve a pedir ni mueve la escena; la escena siguiente vuelve a silenciar', () => {
   for (const index of [COELLO_COLLECTION_INDEX, BALLS_INDEX, SPEED_INDEX]) {
     const clock = createClock();
-    const carousel = createCarouselHarness(atScene(index), clock);
+    const carousel = createCarouselHarness(requestedAt(index), clock);
     const plan = getInlineVideoPlan(carousel.state);
     const { session } = plan;
     assert.deepEqual([plan.mount, plan.sound, plan.soundControl], [true, false, true], `escena ${index + 1}`);
@@ -799,7 +836,7 @@ test('sonido: cada montaje arranca silenciado; activarlo no reinicia, no vuelve 
 
   // Bloqueado: el mismo elemento reproduce en el gesto y conserva su sonido;
   // un archivo fallido se reintenta con un montaje nuevo y sin sonido.
-  let state = atScene(BALLS_INDEX);
+  let state = requestedAt(BALLS_INDEX);
   const { session } = getInlineVideoPlan(state);
   state = carouselReducer(state, { type: 'video-sound', session, value: true });
   state = carouselReducer(state, { type: 'video-blocked', session });
@@ -818,7 +855,7 @@ test('sonido: cada montaje arranca silenciado; activarlo no reinicia, no vuelve 
 
 test('Coello y Balls bloqueados: el hueco ofrece reproducir en el mismo elemento y la escena dura 3 s; al reproducir vuelve a esperar el fin', () => {
   const clock = createClock();
-  const carousel = createCarouselHarness(atScene(BALLS_INDEX), clock);
+  const carousel = createCarouselHarness(requestedAt(BALLS_INDEX), clock);
   const { session } = getInlineVideoPlan(carousel.state);
   carousel.dispatch({ type: 'video-blocked', session });
   let plan = getInlineVideoPlan(carousel.state);
@@ -839,7 +876,7 @@ test('Coello y Balls bloqueados: el hueco ofrece reproducir en el mismo elemento
 
 test('Speed: bloqueado o con error vuelve a 3 s, con «Reproducir video» usable mientras está activa', () => {
   const clock = createClock();
-  const carousel = createCarouselHarness(atScene(SPEED_INDEX), clock);
+  const carousel = createCarouselHarness(requestedAt(SPEED_INDEX), clock);
   const { session } = getInlineVideoPlan(carousel.state);
   carousel.dispatch({ type: 'video-blocked', session });
   let plan = getInlineVideoPlan(carousel.state);
@@ -857,7 +894,7 @@ test('Speed: bloqueado o con error vuelve a 3 s, con «Reproducir video» usable
   clock.advance(0);
   assert.equal(carousel.state.index, 0, 'al terminar vuelve a la escena 1');
 
-  const failing = createCarouselHarness(atScene(SPEED_INDEX), createClock());
+  const failing = createCarouselHarness(requestedAt(SPEED_INDEX), createClock());
   const failed = getInlineVideoPlan(failing.state).session;
   failing.dispatch({ type: 'video-error', session: failed });
   plan = getInlineVideoPlan(failing.state);
@@ -868,7 +905,7 @@ test('Speed: bloqueado o con error vuelve a 3 s, con «Reproducir video» usable
   assert.notEqual(getInlineVideoPlan(failing.state).session, failed, 'reintento con un elemento nuevo');
 
   const ignored = createClock();
-  const blocked = createCarouselHarness(atScene(SPEED_INDEX), ignored);
+  const blocked = createCarouselHarness(requestedAt(SPEED_INDEX), ignored);
   blocked.dispatch({ type: 'video-blocked', session: getInlineVideoPlan(blocked.state).session });
   ignored.advance(3000);
   assert.equal(blocked.state.index, 0, 'sin tocarlo, sigue la rotación');
@@ -876,7 +913,7 @@ test('Speed: bloqueado o con error vuelve a 3 s, con «Reproducir video» usable
 
 test('Speed: «Pausar video» pausa sólo el video; pausado vuelve a 3 s y «Reproducir video» retoma el mismo elemento', () => {
   const clock = createClock();
-  const carousel = createCarouselHarness(atScene(SPEED_INDEX), clock);
+  const carousel = createCarouselHarness(requestedAt(SPEED_INDEX), clock);
   const { session } = getInlineVideoPlan(carousel.state);
   carousel.dispatch({ type: 'video-playing', session });
   carousel.dispatch({ type: 'video-paused', session });
@@ -898,7 +935,7 @@ test('Speed: «Pausar video» pausa sólo el video; pausado vuelve a 3 s y «Rep
 
 test('Speed: trabado sin datos no deja la rotación colgada', () => {
   const clock = createClock();
-  const carousel = createCarouselHarness(atScene(SPEED_INDEX), clock);
+  const carousel = createCarouselHarness(requestedAt(SPEED_INDEX), clock);
   carousel.dispatch({ type: 'video-stalled', session: getInlineVideoPlan(carousel.state).session });
   assert.equal(getAutoplayDelay(carousel.state), 3000);
   clock.advance(3000);
@@ -907,13 +944,15 @@ test('Speed: trabado sin datos no deja la rotación colgada', () => {
 
 test('Speed: pestaña oculta o fuera de vista liberan; al volver, montaje nuevo y eventos viejos ignorados', () => {
   for (const leave of [{ type: 'page-visible', value: false }, { type: 'in-view', value: false }]) {
-    let state = atScene(SPEED_INDEX);
+    let state = requestedAt(SPEED_INDEX);
     const old = getInlineVideoPlan(state).session;
     state = carouselReducer(state, leave);
     assert.equal(getInlineVideoPlan(state).mount, false, leave.type);
     state = carouselReducer(state, { ...leave, value: true });
+    assert.equal(getInlineVideoPlan(state).mount, false, 'al volver no arranca solo');
+    state = carouselReducer(state, { type: 'video-request' });
     const fresh = getInlineVideoPlan(state);
-    assert.equal(fresh.mount, true, 'vuelve a montarse');
+    assert.equal(fresh.mount, true, 'un pedido nuevo lo vuelve a montar');
     assert.notEqual(fresh.session, old, 'con una sesión nueva');
     for (const type of ['video-ended', 'video-blocked', 'video-playing', 'video-paused', 'video-stalled']) {
       assert.equal(carouselReducer(state, { type, session: old }), state, `${type} de la sesión vieja se ignora`);
@@ -943,7 +982,7 @@ test('foco de teclado en la acción de la escena: su destino no cambia mientras 
   assert.equal(carousel.state.index, 2);
   assert.equal(getAutoplayDelay(carousel.state), 3000, 'un cambio de escena reemplaza la acción y suelta la espera');
 
-  const speed = createCarouselHarness(atScene(SPEED_INDEX), createClock());
+  const speed = createCarouselHarness(requestedAt(SPEED_INDEX), createClock());
   const { session } = getInlineVideoPlan(speed.state);
   speed.dispatch({ type: 'action-focus', value: true });
   speed.dispatch({ type: 'video-playing', session });

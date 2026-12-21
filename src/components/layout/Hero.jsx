@@ -68,10 +68,12 @@ function Hero() {
     return scheduleAutoplay(autoplayDelay, () => dispatch({ type: 'auto' }));
   }, [autoplayDelay, carousel.index]);
 
-  // Video de la escena activa (Coello, Balls y Speed, solos y silenciados al
-  // entrar): fuente asignada sólo mientras el plan lo monta; al desmontarse
-  // (escena, vista, pestaña, error, fin) se libera en el mismo commit. El
-  // sonido no es dependencia: cambiarlo nunca reinicia ni vuelve a pedir.
+  // Video de la escena activa (Coello, Balls y Speed, silenciados y sólo a
+  // pedido del usuario): fuente verificada (Blob URL de verifiedMedia.js)
+  // asignada sólo mientras el plan lo monta; al desmontarse (escena, vista,
+  // pestaña, error, fin) se libera en el mismo commit y se suelta la descarga
+  // o el URL. El sonido no es dependencia: cambiarlo nunca reinicia ni vuelve
+  // a pedir.
   useLayoutEffect(() => {
     if (!videoPlan.mount) return undefined;
     const session = videoPlan.session;

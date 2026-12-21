@@ -2,7 +2,15 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import { companyConfig } from './config/company.js';
-import { verifyPublishedIntegrity } from './security/integrityVerifier.js';
+import {
+  authenticatePublishedManifest,
+  verifyPublishedIntegrity
+} from './security/integrityVerifier.js';
+import {
+  configureVerifiedMedia,
+  createIntegrityStatusReporter,
+  isDeferredMediaPath
+} from './security/verifiedMedia.js';
 import {
   createPublishedAppClient,
   getLoadedAppVersion,
@@ -36,11 +44,16 @@ rootElement.dataset.catalogOwner = owner;
 rootElement.dataset.catalogDeveloper = developer;
 rootElement.dataset.catalogLicensedTo = licensedTo;
 rootElement.dataset.catalogLicenseId = licenseId;
-rootElement.dataset.integrityStatus = 'unavailable';
 
-void verifyPublishedIntegrity(companyConfig).then((status) => {
-  rootElement.dataset.integrityStatus = status;
-});
+// Un solo manifiesto autenticado para el arranque y los videos: el arranque
+// verifica todo salvo los MP4 (`pending`); cada video se verifica a pedido.
+const integrityStatus = createIntegrityStatusReporter(rootElement.dataset);
+const publishedManifest = authenticatePublishedManifest(companyConfig);
+configureVerifiedMedia({ authentication: publishedManifest, onStatus: integrityStatus.media });
+void verifyPublishedIntegrity(companyConfig, {
+  authentication: publishedManifest,
+  isDeferred: isDeferredMediaPath
+}).then(integrityStatus.publication);
 
 const appVersionClient = createPublishedAppClient({
   loadedVersion: getLoadedAppVersion(),

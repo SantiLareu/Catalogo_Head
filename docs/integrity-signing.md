@@ -134,7 +134,48 @@ de firmas legacy; el navegador no los admite.
 
 El navegador realiza la misma comprobación de manera silenciosa y no
 bloqueante. Expone uno de estos estados en `data-integrity-status` del nodo
-raíz: `verified`, `invalid`, `unavailable` o `error`. Nunca bloquea el catálogo.
+raíz: `verified`, `pending`, `invalid`, `unavailable` o `error`. Nunca bloquea
+el catálogo.
+
+### Videos verificados a pedido
+
+La CLI sigue verificando todos los archivos, incluidos los MP4. El manifiesto
+firmado, sus hashes y tamaños no cambian. En el navegador, el arranque
+autentica una sola vez manifiesto, firma, clave pública y fingerprint, y
+verifica todos los archivos salvo los `.mp4`, que no se descargan en la carga
+inicial (incluidos los MP4 que la portada no usa). Por eso, con MP4 en el
+manifiesto, el resultado del arranque es `pending`: todo lo demás coincide y
+los videos quedan pendientes. `verified` sólo aparece cuando el manifiesto no
+tiene archivos diferidos.
+
+La portada es estática: ningún video se monta, se descarga ni se verifica
+hasta que el usuario toca «Ver campaña», «Ver video» o «Reproducir video».
+Entonces `src/security/verifiedMedia.js`, con el mismo manifiesto ya
+autenticado:
+
+- acepta sólo un MP4 presente en el manifiesto firmado cuyo URL protegido
+  (mismo origen, dentro de la publicación) coincide exactamente con el pedido;
+- descarga el archivo completo con `cache: 'no-store'`, corta si excede el
+  tamaño firmado y compara tamaño y SHA-256 de los bytes recibidos;
+- entrega al `<video>` sólo un Blob URL creado con esos bytes exactos; nunca
+  asigna la URL del MP4 ni hay un modo permisivo de desarrollo;
+- falla cerrado si el manifiesto falta o es inválido, si la entrada no existe,
+  si la descarga falla, si el navegador no permite verificar o si los bytes no
+  coinciden: el video se desmonta y queda la portada estática con su botón de
+  reproducción.
+
+Pedidos simultáneos del mismo video comparten una descarga y un Blob URL.
+Cuando el último uso lo suelta (cambio de escena, fuera de vista, pestaña
+oculta, fin, error o desmontaje) la descarga en curso se aborta o el URL se
+revoca; bytes que lleguen tarde se descartan. No hay cache en memoria: una
+reproducción posterior vuelve a descargar y verificar. Un video pausado sigue
+montado para retomarse y se libera al dejar la escena.
+
+El nodo raíz expone además `data-media-integrity-status` con la última
+verificación a pedido: `verifying`, `verified`, `invalid`, `error` o
+`unavailable`. Un MP4 alterado (`invalid`) cambia también
+`data-integrity-status` a `invalid` de forma permanente; una falla de red
+(`error`) no lo cambia, porque no prueba una alteración.
 
 ## Archivos protegidos
 

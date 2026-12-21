@@ -2,6 +2,11 @@
 // asigna recién al reproducir y se quita al liberar: así ningún MP4 se pide en
 // la carga inicial y salir de la escena, ocultar la pestaña o cerrar el modal
 // libera decodificador y red en el acto.
+// head-2027-verified-pop-video: en la portada la fuente nunca es la URL del
+// MP4: es el Blob URL de los bytes verificados contra el manifiesto firmado
+// (verifiedMedia.js). Si la verificación o la descarga fallan, avisa error y
+// queda la portada estática.
+import { acquireVerifiedMedia } from '../../security/verifiedMedia.js';
 
 const NOOP = () => {};
 
@@ -50,11 +55,14 @@ export function setVideoSound(video, on) {
 // Distingue el rechazo de play() por política del navegador (`onBlocked`: el
 // mismo elemento puede reproducir en un gesto) del fallo del archivo
 // (`onError`: hace falta un elemento nuevo para reintentar). La pausa que
-// acompaña al final no cuenta como pausa del usuario.
+// acompaña al final no cuenta como pausa del usuario. `src` identifica el
+// video; `acquire` (verifiedMedia.js) entrega el Blob URL verificado y la
+// vigilancia de arranque cubre también su descarga, rearmada con su progreso.
 export function startInlineVideo(
   video,
   {
     src,
+    acquire = acquireVerifiedMedia,
     onPlaying,
     onPaused,
     onBlocked,
@@ -112,19 +120,44 @@ export function startInlineVideo(
   video.defaultMuted = true;
   video.playsInline = true;
   video.setAttribute('playsinline', '');
-  video.src = src;
   arm();
-  playVideo(video).catch(() => {
+  const lease = acquire(src, {
+    onProgress: () => {
+      if (live && watchdog != null) arm();
+    }
+  });
+  Promise.resolve(lease?.ready).then((result) => {
+    if (!live) return;
+    if (result?.status !== 'verified' || !result.url) {
+      disarm();
+      onError?.();
+      return;
+    }
+    video.src = result.url;
+    arm();
+    playVideo(video).catch(() => {
+      if (!live) return;
+      disarm();
+      (video.error ? onError : onBlocked)?.();
+    });
+  }, () => {
     if (!live) return;
     disarm();
-    (video.error ? onError : onBlocked)?.();
+    onError?.();
   });
 
+  // Primero se quita el Blob URL del elemento; después se suelta la fuente,
+  // que aborta la descarga o revoca el URL si ya nadie lo usa.
+  let leaseHeld = true;
   return () => {
     live = false;
     disarm();
     Object.entries(handlers).forEach(([type, handler]) => video.removeEventListener(type, handler));
     releaseVideo(video);
+    if (leaseHeld) {
+      leaseHeld = false;
+      lease?.release?.();
+    }
   };
 }
 

@@ -8,8 +8,10 @@ import { getProductTargetId } from '../../utils/navigation.js';
 // colores de cada campaña, y videos que sólo se piden al reproducirlos.
 // head-2027-pop-refinement T1: Coello y Balls muestran el póster y, a su lado,
 // su video (`kind: 'paired'`, con controles); Speed lo reproduce sobre su
-// miniatura (`kind: 'inline'`). Pedido posterior: los tres arrancan solos y
-// silenciados al entrar a su escena; el sonido lo activa el usuario.
+// miniatura (`kind: 'inline'`). Pedido posterior: los tres arrancan
+// silenciados; el sonido lo activa el usuario. head-2027-verified-pop-video:
+// la portada es estática y un video sólo se monta (y se descarga y verifica)
+// cuando el usuario lo pide; ni la rotación ni entrar a la escena lo inician.
 const coello960 = new URL(
   '../../../assets/editorial/head-2027/2026-padel-coello-heroHeader-960.webp',
   import.meta.url
@@ -124,7 +126,7 @@ export function getSlideHref(slide, validTargetIds) {
 // así la escena siguiente no se pide ni rota antes de que la intro se resuelva.
 // `videoKinds` dice, por escena, si tiene video: 'inline' (Speed, sobre su
 // miniatura), 'paired' (Coello y Balls, junto al póster) o null. Los dos
-// arrancan solos y silenciados.
+// esperan el pedido del usuario y arrancan silenciados.
 export function createCarouselState({
   titles,
   reducedMotion = false,
@@ -251,7 +253,7 @@ export function carouselReducer(state, action) {
       return setFlag(state, 'actionFocus', Boolean(action.value));
     case 'reduced-motion': {
       const next = setFlag(state, 'reducedMotion', Boolean(action.value));
-      // El autoplay se libera; un video pedido por el usuario sigue.
+      // Sin pedido no hay video que liberar; un video pedido por el usuario sigue.
       return next !== state && next.reducedMotion && !next.videoRequested ? leaveVideo(next) : next;
     }
     case 'in-view': {
@@ -297,8 +299,8 @@ export function carouselReducer(state, action) {
 }
 
 // El video de la escena activa sólo se monta a la vista, con la pestaña
-// visible y sin intro. Coello, Balls y Speed arrancan solos (silenciados)
-// salvo con movimiento reducido, donde esperan a que el usuario los pida. Un
+// visible, sin intro y pedido por el usuario (head-2027-verified-pop-video:
+// sin pedido no hay descarga; arranca silenciado). Un
 // archivo con error o terminado se desmonta; bloqueado, pausado o trabado
 // queda montado para reanudar en el mismo elemento. `showPlay` ofrece
 // reproducir: «Reproducir video» de Speed (también pausado) o el botón del
@@ -308,8 +310,7 @@ export function carouselReducer(state, action) {
 export function getInlineVideoPlan(state) {
   const kind = activeVideoKind(state);
   const gatesOpen = kind != null && state.inView && state.pageVisible && !state.introActive;
-  const wanted = !state.reducedMotion || state.videoRequested;
-  const mount = gatesOpen && wanted && state.videoStatus !== 'ended' && state.videoStatus !== 'error';
+  const mount = gatesOpen && state.videoRequested && state.videoStatus !== 'ended' && state.videoStatus !== 'error';
   const blocked = mount && state.videoStatus === 'blocked';
   let showPlay = false;
   if (kind === 'inline') showPlay = !mount || blocked || state.videoStatus === 'paused';
