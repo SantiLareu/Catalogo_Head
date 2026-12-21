@@ -89,6 +89,56 @@ test('verificador React clasifica verified y usa no-store en todas las solicitud
   assert.ok(calls.every((call) => call.options?.cache === 'no-store'));
 });
 
+test('sin diferir, la verificación completa sigue descargando y comprobando cada MP4 del manifiesto', async () => {
+  const fixture = createBrowserFixture();
+  const video = Buffer.from('ftyp-video-firmado');
+  fixture.manifest.files.push({ path: 'assets/clip.mp4', sha256: sha256(video), size: video.length });
+  resign(fixture);
+  fixture.resources.set('/assets/clip.mp4', video);
+  const calls = [];
+  assert.equal(await verifyFixture(fixture, createFetch(fixture.resources, { calls })), 'verified');
+  assert.ok(calls.some((call) => call.url.pathname === '/assets/clip.mp4'));
+  assert.ok(calls.every((call) => call.options?.cache === 'no-store' && !('signal' in call.options)));
+
+  const forged = Buffer.from(video);
+  forged[0] ^= 0xff;
+  fixture.resources.set('/assets/clip.mp4', forged);
+  assert.equal(await verifyFixture(fixture), 'invalid');
+});
+
+// Como window.fetch en Chromium: llamarlo como método de otro objeto lanza
+// «Illegal invocation»; sólo acepta un receptor vacío o el global.
+function receiverSensitiveFetch(resources, calls = []) {
+  const respond = createFetch(resources, { calls });
+  return function fetch(url, options) {
+    if (this !== undefined && this !== globalThis) {
+      return Promise.reject(new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation"));
+    }
+    return respond(url, options);
+  };
+}
+
+test('fetch sensible al receptor: el arranque verifica cada archivo protegido sin llamarlo como método', async () => {
+  const fixture = createBrowserFixture();
+  const calls = [];
+  assert.equal(await verifyFixture(fixture, receiverSensitiveFetch(fixture.resources, calls)), 'verified');
+  assert.ok(calls.some((call) => call.url.pathname === '/ownership.json'), 'hubo solicitudes protegidas');
+
+  const originalFetch = globalThis.fetch;
+  const defaultCalls = [];
+  globalThis.fetch = receiverSensitiveFetch(fixture.resources, defaultCalls);
+  try {
+    assert.equal(
+      await verifyPublishedIntegrity(companyConfig, { baseUrl: new URL('https://catalog.example/') }),
+      'verified',
+      'fetch nativo por defecto'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(defaultCalls.length, 4);
+});
+
 test('solo la ausencia de los tres artefactos devuelve unavailable', async () => {
   assert.equal(
     await verifyPublishedIntegrity(companyConfig, {

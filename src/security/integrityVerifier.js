@@ -56,7 +56,40 @@ function canonicalizeValue(value, ancestors) {
   }
 }
 
+// Verificación del navegador. Sin `isDeferred` comprueba todos los archivos del
+// manifiesto, igual que la CLI. Con `isDeferred` (arranque del catálogo) omite
+// los archivos que se verifican a pedido (verifiedMedia.js) y, si omitió
+// alguno, devuelve `pending` en lugar de `verified`. `authentication` reutiliza
+// un manifiesto ya autenticado con authenticatePublishedManifest.
 export async function verifyPublishedIntegrity(
+  companyConfig,
+  { fetchImpl, cryptoImpl, baseUrl, authentication, isDeferred } = {}
+) {
+  const published = await (authentication ??
+    authenticatePublishedManifest(companyConfig, { fetchImpl, cryptoImpl, baseUrl }));
+  if (published?.status !== 'authenticated') return published?.status ?? 'error';
+  const { manifest, publicationBase } = published;
+  try {
+    manifest.files.forEach((file) => resolveProtectedUrl(file.path, publicationBase));
+  } catch (error) {
+    return error instanceof PublishedContentError ? 'invalid' : 'error';
+  }
+  let deferredCount = 0;
+  for (const file of manifest.files) {
+    if (isDeferred?.(file.path)) {
+      deferredCount += 1;
+      continue;
+    }
+    const result = await verifyProtectedEntry(published, file);
+    if (result.status !== 'verified') return result.status;
+  }
+  return deferredCount > 0 ? 'pending' : 'verified';
+}
+
+// Descarga y autentica una sola vez manifiesto, firma y clave pública. Devuelve
+// `{ status: 'authenticated', manifest, publicationBase, ... }` o el estado de
+// falla (`unavailable`, `invalid` o `error`).
+export async function authenticatePublishedManifest(
   companyConfig,
   {
     fetchImpl = globalThis.fetch,
@@ -64,7 +97,7 @@ export async function verifyPublishedIntegrity(
     baseUrl
   } = {}
 ) {
-  if (!fetchImpl || !cryptoImpl?.subtle) return 'unavailable';
+  if (!fetchImpl || !cryptoImpl?.subtle) return { status: 'unavailable' };
 
   const publicationBase = normalizeBaseUrl(baseUrl ?? resolveDefaultBaseUrl());
   const artifactUrls = [
@@ -78,13 +111,13 @@ export async function verifyPublishedIntegrity(
       artifactUrls.map((url) => fetchImpl(url, { cache: 'no-store' }))
     );
   } catch {
-    return 'error';
+    return { status: 'error' };
   }
 
   const missingCount = responses.filter((response) => response.status === 404).length;
-  if (missingCount === responses.length) return 'unavailable';
-  if (missingCount > 0) return 'invalid';
-  if (responses.some((response) => !response.ok)) return 'error';
+  if (missingCount === responses.length) return { status: 'unavailable' };
+  if (missingCount > 0) return { status: 'invalid' };
+  if (responses.some((response) => !response.ok)) return { status: 'error' };
 
   let manifestSource;
   let signatureBase64;
@@ -96,7 +129,7 @@ export async function verifyPublishedIntegrity(
       responses[2].text()
     ]);
   } catch {
-    return 'error';
+    return { status: 'error' };
   }
 
   try {
@@ -148,35 +181,91 @@ export async function verifyPublishedIntegrity(
     }
     if (!signatureValid) throw new PublishedContentError('Firma inválida.');
 
-    const protectedUrls = manifest.files.map((file) =>
-      resolveProtectedUrl(file.path, publicationBase)
-    );
-    for (let index = 0; index < manifest.files.length; index += 1) {
-      let response;
-      try {
-        response = await fetchImpl(protectedUrls[index], { cache: 'no-store' });
-      } catch {
-        return 'error';
-      }
-      if (!response.ok) return response.status === 404 ? 'invalid' : 'error';
-      let contents;
-      try {
-        contents = new Uint8Array(await response.arrayBuffer());
-      } catch {
-        return 'error';
-      }
-      const digest = await sha256Bytes(cryptoImpl, contents);
-      if (
-        contents.byteLength !== manifest.files[index].size ||
-        bytesToHex(digest) !== manifest.files[index].sha256
-      ) {
-        return 'invalid';
-      }
-    }
-    return 'verified';
+    // Las entradas autenticadas no cambian después: quien las reutiliza ve
+    // exactamente lo que se firmó.
+    manifest.files.forEach((file) => Object.freeze(file));
+    Object.freeze(manifest.files);
+    return Object.freeze({
+      status: 'authenticated',
+      manifest: Object.freeze(manifest),
+      publicationBase,
+      fetchImpl,
+      cryptoImpl
+    });
   } catch (error) {
-    return error instanceof PublishedContentError ? 'invalid' : 'error';
+    return { status: error instanceof PublishedContentError ? 'invalid' : 'error' };
   }
+}
+
+// Descarga una entrada del manifiesto autenticado y la compara con su hash y
+// tamaño firmados. Devuelve `{ status: 'verified', bytes }` con los bytes
+// exactos comprobados, o `invalid`/`error`. `signal` permite cancelar;
+// `onProgress` lee el cuerpo por partes, avisa cada parte y corta en cuanto
+// supera el tamaño firmado.
+export async function verifyProtectedEntry(published, file, { signal, onProgress } = {}) {
+  let url;
+  try {
+    url = resolveProtectedUrl(file.path, published.publicationBase);
+  } catch (error) {
+    return { status: error instanceof PublishedContentError ? 'invalid' : 'error' };
+  }
+  // Llamada separada del objeto: window.fetch lanza «Illegal invocation» si
+  // se invoca como método de otro receptor.
+  const { fetchImpl } = published;
+  let response;
+  try {
+    response = await fetchImpl(
+      url,
+      signal ? { cache: 'no-store', signal } : { cache: 'no-store' }
+    );
+  } catch {
+    return { status: 'error' };
+  }
+  if (!response.ok) return { status: response.status === 404 ? 'invalid' : 'error' };
+  let contents;
+  try {
+    contents = await readResponseBytes(response, file.size, onProgress);
+  } catch {
+    return { status: 'error' };
+  }
+  if (contents === null) return { status: 'invalid' };
+  let digest;
+  try {
+    digest = await sha256Bytes(published.cryptoImpl, contents);
+  } catch {
+    return { status: 'error' };
+  }
+  if (contents.byteLength !== file.size || bytesToHex(digest) !== file.sha256) {
+    return { status: 'invalid' };
+  }
+  return { status: 'verified', bytes: contents };
+}
+
+// Sin `onProgress` (o sin stream) lee el cuerpo entero, como siempre. Con
+// `onProgress` devuelve null si el cuerpo excede `expectedSize`.
+async function readResponseBytes(response, expectedSize, onProgress) {
+  const reader = onProgress ? response.body?.getReader?.() : null;
+  if (!reader) return new Uint8Array(await response.arrayBuffer());
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > expectedSize) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+    onProgress();
+  }
+  const contents = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    contents.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return contents;
 }
 
 export function isManifestValid(manifest, companyConfig) {
